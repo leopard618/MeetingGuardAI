@@ -12,9 +12,11 @@
  * - A5, speakStream(): an answer that is still being written (matterStream). Each sentence is said
  *   as soon as it is complete (the device voice queues them), so the voice starts at once; finish()
  *   says the rest, or the final answer instead when code decided another one. Stopped the same way.
+ * - Client feedback: what the user says is added to what they typed (typed()), never in its place,
+ *   and an email address said out loud is written as an address (spokenAddresses).
  * Nothing the user says is logged.
  */
-import { createAudioPlayer, type AudioPlayer } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
 import { File, Paths } from 'expo-file-system';
 import * as Speech from 'expo-speech';
 import { useEffect, useRef, useState } from 'react';
@@ -24,14 +26,18 @@ import { createLogger } from '../../core/logger';
 import { matterService } from '../../services/matters';
 import { useVoiceInput } from '../assistant/useVoice';
 import { voiceLocale, type VoiceProblem } from '../assistant/voiceModel';
-import { base64ToBytes } from './matterVoice';
+import { addSpoken, base64ToBytes, spokenAddresses } from './matterVoice';
 
 const log = createLogger('matters.voice');
 
 export interface MatterVoiceHandlers {
   language: Language;
+  /** The text in the box now: what the user says is added to it. */
+  typed?(): string;
+  /** The box: what was typed plus what is heard so far. */
   onTranscript(text: string): void;
-  onFinal(text: string, meta: { autoSend: boolean }): void;
+  /** `text` is what was typed plus what was said; `meta.spoken` is only what was said (for "yes" / "no"). */
+  onFinal(text: string, meta: { autoSend: boolean; spoken: string }): void;
   onProblem(problem: VoiceProblem): void;
   /** The natural voice could not speak (it is off, or failed): the device voice spoke instead. */
   onNaturalFailed?(): void;
@@ -66,6 +72,27 @@ export function sentenceEnd(text: string): number {
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+/**
+ * Client feedback: the briefing was not heard on an iPhone with the silent switch on. The device
+ * voice uses the app's audio session, so it is set to play in silent mode before each answer (the
+ * microphone sets its own session again when it starts).
+ */
+function audible(): void {
+  try {
+    void setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers', shouldPlayInBackground: false, allowsRecording: false, shouldRouteThroughEarpiece: false }).catch((error: unknown) =>
+      log.warn('audio mode failed', error),
+    );
+  } catch (error) {
+    log.warn('audio mode failed', error);
+  }
+}
+
+/** Every voice on screen (the matters screen and its ask panel each have one): one talks at a time. */
+const voices = new Set<() => void>();
+function quietOthers(self: (() => void) | null): void {
+  for (const quiet of [...voices]) if (quiet !== self) quiet();
+}
+
 export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
   const latest = useRef(handlers);
   useEffect(() => {
@@ -73,6 +100,10 @@ export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
   });
   const [speaking, setSpeaking] = useState(false);
   const speakingRef = useRef(false);
+  // the first answer must not be muted by the silent switch either
+  useEffect(() => {
+    audible();
+  }, []);
   const player = useRef<AudioPlayer | null>(null);
   const generation = useRef(0);
 
@@ -100,21 +131,43 @@ export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
     finished();
   };
 
+  // another voice that starts talking (or listening) silences this one, a stream still being
+  // written too (its later sentences are not said)
+  const self = useRef<(() => void) | null>(null);
+  const stopRef = useRef(stopSpeaking);
+  useEffect(() => {
+    stopRef.current = stopSpeaking;
+  });
+  useEffect(() => {
+    const quiet = (): void => {
+      generation.current += 1;
+      if (speakingRef.current || player.current) stopRef.current();
+    };
+    self.current = quiet;
+    voices.add(quiet);
+    return () => {
+      voices.delete(quiet);
+    };
+  }, []);
+
+  // what was in the box when the microphone started (what is said is added to it)
+  const before = useRef('');
   const input = useVoiceInput({
     language: handlers.language,
     onTranscript: (text) => {
       // the microphone only runs while the assistant is quiet (see speak)
-      if (!speakingRef.current) latest.current.onTranscript(text.trim());
+      if (!speakingRef.current) latest.current.onTranscript(addSpoken(before.current, spokenAddresses(text.trim())));
     },
     onFinal: (text, meta) => {
-      const heard = text.trim();
+      const heard = spokenAddresses(text.trim());
       if (heard === '' || speakingRef.current) return;
-      latest.current.onFinal(heard, meta);
+      latest.current.onFinal(addSpoken(before.current, heard), { autoSend: meta.autoSend, spoken: heard });
     },
     onProblem: (problem) => latest.current.onProblem(problem),
   });
 
   const speakDevice = (text: string, mine: number): void => {
+    audible();
     try {
       Speech.speak(text, {
         language: voiceLocale(latest.current.language),
@@ -167,6 +220,7 @@ export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
     const clean = text.trim();
     if (!clean) return;
     stopSpeaking();
+    quietOthers(self.current);
     // never listen while speaking: the speaker would reach the microphone
     if (input.status === 'listening') input.toggle();
     const mine = generation.current;
@@ -178,7 +232,9 @@ export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
 
   const speakStream = (): SpokenStream => {
     stopSpeaking();
+    quietOthers(self.current);
     if (input.status === 'listening') input.toggle();
+    audible();
     const mine = generation.current;
     let buffer = '';
     let said = '';
@@ -275,6 +331,11 @@ export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
     toggleMic: () => {
       // Speak while the assistant talks: it stops, and the microphone starts
       if (speakingRef.current) stopSpeaking();
+      // the other voice on screen stops too, or the microphone would write down what it says
+      if (input.status !== 'listening') {
+        quietOthers(self.current);
+        before.current = latest.current.typed?.() ?? '';
+      }
       input.toggle();
     },
     speak,

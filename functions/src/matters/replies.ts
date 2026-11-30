@@ -25,7 +25,10 @@
  * - a mandate contact: read by the model; an automatic reply only when the sender is trusted
  *   (mailCheck.ts), MATTERS_AUTO_REPLY is on, the content guard finds nothing and the caps allow;
  * - the owner's own address (any verdict): stored and shown, never acted on (the owner instructs
- *   only in the app, so a forged "it's me, send the contract" does nothing);
+ *   only in the app, so a forged "it's me, send the contract" does nothing). Client feedback: when
+ *   the matter still has a meeting to book, one model read looks for a time the owner confirmed,
+ *   and that time becomes a time_proposal card ('owner_confirmed') the owner books with one tap;
+ *   nothing is ever booked or sent from such an email (readOwnerTime);
  * - anyone else: stored, one new_person card, never answered;
  * - an automatic reply (out of office, bulk): stored, never answered, never resets the clock;
  * - our own domain: ignored by the webhook.
@@ -240,6 +243,86 @@ async function finishWithout(ref: MessageRef, deps: MatterDeps, outcome: string,
   return outcome;
 }
 
+/**
+ * Client feedback: the owner confirmed the meeting by email themselves ("Monday at 10 works,
+ * Emilio"), from their own address. That email never books or sends anything (a forged one must do
+ * nothing): one model read, within the same caps as a contact's reply, and a time it finds becomes a
+ * card "You confirmed this time. Book it?" that the owner books with one tap in the app. No time, a
+ * time already past, a booked matter or no meeting: stored and not acted on, as before.
+ */
+async function readOwnerTime(ref: MessageRef, message: StoredMessage, matter: MatterDoc, deps: MatterDeps): Promise<string> {
+  const { uid, matterId, messageId } = ref;
+  const mandate = matter.mandate!;
+  const meeting = mandate.meeting;
+  const contact = mandate.contacts[0];
+  if (!meeting || matter.booking || !deps.meetings || !contact) return finishWithout(ref, deps, 'owner', 'skipped');
+  const now = deps.now();
+  const nowIso = now.toISOString();
+  const dayKey = usageDayKey(now);
+  const canSpend = await spendAllows(deps, uid);
+  const gate = await deps.store.updateMatter<'ok' | 'blocked' | 'gone'>(uid, matterId, (doc) => {
+    if (!doc || doc.status !== 'active') return { result: 'gone' };
+    const counts = countsFor(doc.dailyCounts, dayKey);
+    counts.exchanges += 1;
+    if (counts.exchanges > MATTER_CAPS.exchangesPerDay || counts.reads >= MATTER_CAPS.readsPerDay || !canSpend) return { result: 'blocked', patch: { dailyCounts: counts } };
+    counts.reads += 1;
+    return { result: 'ok', patch: { dailyCounts: counts } };
+  });
+  if (gate !== 'ok') return finishWithout(ref, deps, 'owner', 'skipped');
+
+  const thread = (await deps.store.listMessages(uid, matterId, THREAD_MESSAGES)).filter((m) => m.id !== messageId);
+  const request = readRequest({ matter, thread, newEmail: message, contactName: contact.name, now, fromOwner: true }, safetyIdentifierFor(uid));
+  let completion: Awaited<ReturnType<ReturnType<MatterDeps['llm']>['complete']>>;
+  try {
+    await acquireGlobalBudget(deps, readDataChars(request.messages), BUDGET_CHARS_PER_UNIT, uid);
+    completion = await deps.llm().complete(request);
+  } catch (error) {
+    // the owner's own email is never retried into a "could not read this reply" card: kept, not acted on
+    logger.warn('matters.owner_email_read_failed', { uid, matterId, errorName: error instanceof Error ? error.name : 'unknown' });
+    return finishWithout(ref, deps, 'owner', 'skipped');
+  }
+  await recordUsage(deps, completion.usage, uid);
+  const call = completion.toolCalls.find((c) => c.name === 'assess_reply');
+  let args: unknown = null;
+  if (call) {
+    try {
+      args = JSON.parse(call.arguments);
+    } catch {
+      args = null;
+    }
+  }
+  const decision = decideRead({ assessment: parseAssessment(args), matter, email: message, contactName: contact.name });
+  const intent = decision.scheduling?.kind === 'pick' ? decision.scheduling : null;
+  const slot = intent ? resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone: mandate.timeZone, durationMinutes: meeting.durationMinutes }) : null;
+  let card: CardSpec | null = null;
+  if (intent && slot) {
+    // the owner chose it, so only "free and still ahead" counts (as when they book a card)
+    const busy = await loadBusy(deps.meetings, uid, Date.parse(slot.start) - DAY_MS, Date.parse(slot.end) + DAY_MS);
+    const fit = fitSlot(slot, { busy, allowed: [{ start: now.getTime(), end: Number.MAX_SAFE_INTEGER }], fromMs: now.getTime(), endsAtMs: Number.MAX_SAFE_INTEGER });
+    // a card for this time already waits (the contact proposed it): that one books it, no second card
+    const waiting = (await deps.store.listCards(uid, matterId, 'pending')).some((c) => c.doc.kind === 'time_proposal' && c.doc.slot?.start === slot.start);
+    if (!waiting && (fit === 'ok' || fit === 'slot_busy')) card = { kind: 'time_proposal', reason: fit === 'ok' ? 'owner_confirmed' : 'slot_busy', quote: intent.quote, slot };
+  }
+  const cardId = deps.store.newDocId();
+  const from = senderLabel(message);
+  const outcome = card ? 'owner_time' : 'owner';
+  await deps.store.updateMatter(uid, matterId, (doc) => {
+    const done = { message: { id: messageId, patch: { readState: card ? ('done' as const) : ('skipped' as const), readOutcome: outcome } }, readQueue: { messageId, doc: null } };
+    if (!doc || doc.status !== 'active') return { result: null, ...done };
+    const patch: Partial<MatterDoc> = { updatedAt: nowIso, usage: withModelCall(doc.usage, completion.usage), ...(card ? { pendingApprovals: doc.pendingApprovals + 1 } : {}) };
+    return {
+      result: null,
+      ...done,
+      patch,
+      ...(card
+        ? { cards: [{ id: cardId, doc: cardDoc({ ...card, slot: card.slot ?? null, from, sourceMessageId: messageId }, nowIso) }], events: [event('approval_requested', nowIso, 'time_proposal')] }
+        : { events: [event('reply_not_acted_on', nowIso, 'owner')] }),
+    };
+  });
+  logger.info('matters.owner_email_read', { uid, matterId, card: card?.reason ?? null });
+  return outcome;
+}
+
 async function readClaimed(ref: MessageRef, message: StoredMessage, deps: MatterDeps): Promise<string> {
   const { uid, matterId, messageId } = ref;
   const now = deps.now();
@@ -247,7 +330,7 @@ async function readClaimed(ref: MessageRef, message: StoredMessage, deps: Matter
   const matter = await deps.store.getMatter(uid, matterId);
   if (!matter || matter.status !== 'active' || !matter.mandate) return finishWithout(ref, deps, 'not_active', 'skipped');
   if (message.autoReply) return finishWithout(ref, deps, 'auto_reply', 'skipped');
-  if (message.senderRole === 'owner') return finishWithout(ref, deps, 'owner', 'skipped');
+  if (message.senderRole === 'owner') return readOwnerTime(ref, message, matter, deps);
   const contact = message.senderRole === 'contact' ? contactOf(matter, message.from.email) : null;
   if (!contact) return finishWithout(ref, deps, 'new_person', 'done', [{ kind: 'new_person', reason: 'new_person', quote: null }], senderLabel(message));
 
@@ -717,6 +800,7 @@ function cardEmail(uid: string, matterId: string, card: MatterApproval, matter: 
     to: card.draft!.to,
     cc: card.draft!.cc,
     replyTo: replyAddressFor(matter.replyToken, deps.domain),
+    replyToName: senderName(matter.ownerName, language),
     subject: card.draft!.subject,
     text: card.draft!.text,
     messageId: newMessageId(matterId, deps.domain, deps.random),
@@ -799,7 +883,7 @@ export async function sendCard(uid: string, matterId: string, cardId: string, ca
 // ---------------------------------------------------------------------------------------------
 
 /** time_proposal reasons whose approval books the time (slot_busy, no_meeting and the rest are information). */
-const BOOKABLE_ON_APPROVE = new Set<MatterApproval['reason']>(['ask_before_booking', 'unverified_sender', 'outside_windows', 'after_end', null]);
+const BOOKABLE_ON_APPROVE = new Set<MatterApproval['reason']>(['ask_before_booking', 'unverified_sender', 'outside_windows', 'after_end', 'owner_confirmed', null]);
 
 type CardOutcome =
   | { kind: 'not_found' }
@@ -1106,7 +1190,13 @@ export async function runMatterTick(deps: MatterDeps, batch: { schedules: number
   }
   if (!deps.enabled) return result;
   // A5: the daily summary of the matters set to "a daily summary instead of copies"
-  if (deps.prefs) result.summaries = await runDailySummaries(deps, batch.schedules);
+  if (deps.prefs) {
+    try {
+      result.summaries = await runDailySummaries(deps, batch.schedules);
+    } catch (error) {
+      logger.error('matters.summaries_failed', { errorName: error instanceof Error ? error.name : 'unknown' });
+    }
+  }
   for (const entry of await deps.store.dueSchedules(now.toISOString(), batch.schedules)) {
     result.schedules += 1;
     try {

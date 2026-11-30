@@ -2357,6 +2357,9 @@ export const MATTER_APPROVAL_REASONS = [
   'owner_message',
   /** The owner moved the booked meeting (matterMove): the email that tells the contact. */
   'meeting_moved',
+  // client feedback: the owner confirmed a time themselves, by email in the matter's thread
+  /** The owner's own email confirms or proposes this time: they book it with one tap (never on its own). */
+  'owner_confirmed',
 ] as const;
 export type MatterApprovalReason = (typeof MATTER_APPROVAL_REASONS)[number];
 

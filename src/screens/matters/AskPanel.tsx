@@ -31,7 +31,7 @@ import { spacing, useAppTheme } from '../../theme';
 import { voiceCommand } from '../assistant/voiceModel';
 import { isStreamUnavailable, matterErrorKey } from './matterErrors';
 import { formatWhen } from './matterFormat';
-import { isActionIntent } from './matterVoice';
+import { isActionIntent, typedPart } from './matterVoice';
 import { useMatterVoice } from './useMatterVoice';
 
 export interface AskPanelProps {
@@ -75,8 +75,9 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
 
   const voice = useMatterVoice({
     language,
+    typed: () => question,
     onTranscript: (text) => setQuestion(text),
-    onFinal: (text, meta) => void heard(text, meta.autoSend),
+    onFinal: (text, meta) => void heard(text, meta.autoSend, meta.spoken),
     onProblem: (problem) => Toast.show({ type: 'info', text1: t(`ai:voice.${problem}`) }),
     onNaturalFailed: () => Toast.show({ type: 'info', text1: t('matters:voice.naturalFailed') }),
   });
@@ -297,26 +298,35 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
     }
   };
 
-  /** A finished dictation: a yes or no to what is on screen, else a new question. */
-  const heard = async (text: string, autoSend: boolean): Promise<void> => {
+  /**
+   * A finished dictation: a yes or no to what is on screen, else a new question. `text` is what was
+   * typed plus what was said; a yes or no is read from what was said only.
+   */
+  const heard = async (text: string, autoSend: boolean, spokenWords: string = text): Promise<void> => {
     if (!autoSend) return; // stopped by the owner: the text stays for editing
-    const command = voiceCommand(text, language);
+    const command = voiceCommand(spokenWords, language);
+    // a yes or no that answers what is on screen leaves the box as it was typed
+    const used = (): void => setQuestion(typedPart(text, spokenWords));
     if (reply && isActionIntent(reply.intent) && command) {
+      used();
       if (command === 'confirm') await act();
       else setReply(null);
       return;
     }
     if (change?.draftHash && command) {
+      used();
       if (command === 'confirm') await confirmChange();
       else setChange(null);
       return;
     }
     if (move && command) {
+      used();
       if (command === 'confirm') await confirmMove();
       else setMove(null);
       return;
     }
     if (letThem && command) {
+      used();
       if (command === 'confirm') await letThemKnow();
       else setLetThem(null);
       return;

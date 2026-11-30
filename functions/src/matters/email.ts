@@ -27,6 +27,8 @@ export interface OutboundEmail {
   to: string[];
   cc: string[];
   replyTo: string;
+  /** The name shown with the Reply-To address ("AI assistant for Ana Lopez"), so the contact sees it. */
+  replyToName?: string;
   subject: string;
   /** Body including the footer. */
   text: string;
@@ -42,6 +44,12 @@ export interface OutboundEmail {
 /** The bare address inside a From header value ("Name" <a@b> -> a@b). */
 export function bareAddress(header: string): string {
   return header.replace(/^.*<([^>]+)>$/, '$1');
+}
+
+/** The Reply-To header value: "Name" <address> when there is a name (cleaned like every display name). */
+export function replyToHeader(email: Pick<OutboundEmail, 'replyTo' | 'replyToName'>): string {
+  const name = (email.replyToName ?? '').replace(/["<>\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+  return name ? `"${name}" <${email.replyTo}>` : email.replyTo;
 }
 
 export function fromAddress(domain: string, localPart: string): string {
@@ -83,6 +91,7 @@ export function composeFirstEmail(input: {
     to: matter.mandate.contacts.map((c) => c.email),
     cc,
     replyTo: replyAddressFor(matter.replyToken, input.domain),
+    replyToName: senderName(matter.ownerName, language),
     subject: matter.firstEmail.subject,
     // the model ends with a closing ("Best,") and no name: code signs as the assistant
     text: `${matter.firstEmail.text.trim()}\n${signed(senderName(matter.ownerName, language), matter.signature)}\n\n${disclosureFooter(matter.ownerName, language)}`,
@@ -117,13 +126,16 @@ export function composeMatterEmail(input: {
 }): OutboundEmail {
   if (!input.matter.mandate) throw new Error('The matter has no mandate.');
   const language: Language = input.matter.mandate.language;
-  const name = signed(senderName(input.matter.ownerName, language), input.matter.signature);
+  const sender = senderName(input.matter.ownerName, language);
+  const name = signed(sender, input.matter.signature);
   const footer = disclosureFooter(input.matter.ownerName, language);
   return {
-    from: fromHeader(input.matter, name, input.domain, input.fromLocalPart),
+    // the From name is the assistant's name only (the signature line is for the body)
+    from: fromHeader(input.matter, sender, input.domain, input.fromLocalPart),
     to: input.to,
     cc: input.cc,
     replyTo: replyAddressFor(input.matter.replyToken, input.domain),
+    replyToName: sender,
     subject: input.subject,
     text: `${input.body.trim()}
 ${name}
@@ -223,7 +235,7 @@ export function postmarkPayload(email: OutboundEmail, messageStream: string): Re
     From: email.from,
     To: email.to.join(', '),
     ...(email.cc.length ? { Cc: email.cc.join(', ') } : {}),
-    ReplyTo: email.replyTo,
+    ReplyTo: replyToHeader(email),
     Subject: email.subject,
     TextBody: email.text,
     MessageStream: messageStream,

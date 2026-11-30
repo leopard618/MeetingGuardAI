@@ -92,7 +92,12 @@ export function intentForDeepLink(url: string, options: { fromNotification?: boo
             : undefined,
       };
     case 'matters':
-      return { name: 'Matters', params: parsed.matterId !== null ? { matterId: parsed.matterId, ...(parsed.brief ? { brief: true } : {}) } : undefined };
+      // like the assistant's autoStart: only the app's own notification starts a briefing (a billed
+      // model call, read aloud); a link from anywhere else only opens the matter
+      return {
+        name: 'Matters',
+        params: parsed.matterId !== null ? { matterId: parsed.matterId, ...(parsed.brief && options.fromNotification === true ? { brief: true } : {}) } : undefined,
+      };
     default:
       return null;
   }

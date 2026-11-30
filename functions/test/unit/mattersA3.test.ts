@@ -360,6 +360,56 @@ describe('booking', () => {
     expect(ctx.store.tasks.get(`u1/${first!.id}`)).toMatchObject({ meetingId });
   });
 
+  it('client feedback: the owner confirming a time from their own address gets a "Book this meeting?" card, never a booking', async () => {
+    const ctx = await activeMatter({ autoSchedule: true });
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const words = 'Monday at 9:00 works, see you then.';
+    const id = await reply(ctx, words, TRUSTED, { From: 'ana@example.com', FromFull: { Email: 'ana@example.com', Name: 'Ana', MailboxHash: '' }, FromName: 'Ana' });
+    const sent = ctx.sender.sent.length;
+    await expect(read(ctx, id, assess({ intent: 'picks_time', quote: words, time_words: 'Monday at 9:00' }))).resolves.toBe('owner_time');
+    // the model was told the owner wrote it
+    expect(JSON.stringify(ctx.llm.requests.at(-1))).toContain('The user wrote this new email in the thread themselves');
+    expect(meetings(ctx)).toHaveLength(0);
+    expect(ctx.sender.sent).toHaveLength(sent);
+    const [card] = pending(ctx);
+    expect(card).toMatchObject({ kind: 'time_proposal', reason: 'owner_confirmed', slot: SLOT_MON });
+    // one tap books it
+    await handleMatterDecide(CALLER, { matterId: ctx.matterId, target: 'approval', id: card!.id, action: 'approve' }, ctx.deps);
+    expect((await matter(ctx))!.booking).toMatchObject({ by: 'owner', start: SLOT_MON.start });
+    expect(meetings(ctx)).toHaveLength(1);
+  });
+
+  it('an owner email without a time, or in a matter without a meeting, is kept and not acted on', async () => {
+    const ctx = await activeMatter({ autoSchedule: true });
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const owner = { From: 'ana@example.com', FromFull: { Email: 'ana@example.com', Name: 'Ana', MailboxHash: '' }, FromName: 'Ana' };
+    const id = await reply(ctx, 'Thanks, all good.', TRUSTED, owner);
+    await expect(read(ctx, id, assess({ intent: 'nothing_to_do' }))).resolves.toBe('owner');
+    expect(pending(ctx)).toEqual([]);
+    const none = await activeMatter({ autoSchedule: true }, { meeting: { needed: false, duration_minutes: null, windows: [] } });
+    const calls = none.llm.requests.length;
+    const other = await reply(none, 'Monday at 9:00 works.', TRUSTED, owner);
+    await expect(handleInboundRead({ uid: 'u1', matterId: none.matterId, messageId: other }, none.deps)).resolves.toBe('owner');
+    expect(none.llm.requests).toHaveLength(calls);
+    expect(pending(none)).toEqual([]);
+  });
+
+  it('no second card when one for that time already waits, and a failed read of the owner\'s email is only kept', async () => {
+    const ctx = await activeMatter();
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const theirs = await reply(ctx, 'Monday at 9:00?');
+    await read(ctx, theirs, assess({ intent: 'picks_time', quote: 'Monday at 9:00?', time_words: 'Monday at 9:00' }));
+    expect(pending(ctx)).toEqual([expect.objectContaining({ kind: 'time_proposal', reason: 'ask_before_booking', slot: SLOT_MON })]);
+    const owner = { From: 'ana@example.com', FromFull: { Email: 'ana@example.com', Name: 'Ana', MailboxHash: '' }, FromName: 'Ana' };
+    const mine = await reply(ctx, 'Monday at 9:00 works.', TRUSTED, owner);
+    await expect(read(ctx, mine, assess({ intent: 'picks_time', quote: 'Monday at 9:00 works.', time_words: 'Monday at 9:00' }))).resolves.toBe('owner');
+    expect(pending(ctx)).toHaveLength(1);
+    const failed = await reply(ctx, 'Or Monday at 9:00, fine.', TRUSTED, owner);
+    await expect(read(ctx, failed, new Error('model down'))).resolves.toBe('owner');
+    expect(pending(ctx)).toHaveLength(1);
+    expect(cards(ctx).filter((c) => c.kind === 'unclear')).toEqual([]);
+  });
+
   it('the owner forging a pick from their own address books nothing', async () => {
     const ctx = await activeMatter({ autoSchedule: true });
     await offered(ctx);

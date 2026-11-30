@@ -38,11 +38,12 @@ import { radii, spacing, useAppTheme } from '../../theme';
 import { Section } from '../shared/Section';
 import { AskPanel } from './AskPanel';
 import { ContactActions } from './ContactActions';
+import { copyText } from '../settings/whatsappConnectModel';
 import { matterErrorKey } from './matterErrors';
 import { formatCost, formatWhen, timelineDetail, timelineKey } from './matterFormat';
 
 /** time_proposal reasons whose approval books the time (as the server's BOOKABLE_ON_APPROVE). */
-const BOOKABLE = new Set<string | null>(['ask_before_booking', 'unverified_sender', 'outside_windows', 'after_end', null]);
+const BOOKABLE = new Set<string | null>(['ask_before_booking', 'unverified_sender', 'outside_windows', 'after_end', 'owner_confirmed', null]);
 
 /** A3 feedback: reply_draft cards the owner asked for (write to them, the meeting moved). */
 const OWNER_EMAIL_REASONS = new Set<string | null>(['owner_message', 'meeting_moved']);
@@ -74,6 +75,8 @@ export function MatterPage({ matterId, onBack, autoBrief = false }: MatterPagePr
   const { colors } = useAppTheme();
   const [page, setPage] = useState<MatterPageData | null | 'missing' | 'error'>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  /** Client feedback: the matter's own address is shown only when the owner asks to add an email. */
+  const [addEmailOpen, setAddEmailOpen] = useState(false);
 
   // every state update comes after the await (react-hooks/set-state-in-effect)
   const load = useCallback(async (): Promise<void> => {
@@ -240,7 +243,9 @@ export function MatterPage({ matterId, onBack, autoBrief = false }: MatterPagePr
           const info = verb === 'default';
           return (
             <Card key={card.id} variant="outlined" style={styles.card} testID={`matters-card-${card.id}`}>
-              <Text variant="titleSmall">{t(ownerEmail ? 'matters:card.kind.owner_email' : `matters:card.kind.${card.kind}`)}</Text>
+              <Text variant="titleSmall">
+                {t(ownerEmail ? 'matters:card.kind.owner_email' : card.reason === 'owner_confirmed' ? 'matters:card.kind.owner_confirmed' : `matters:card.kind.${card.kind}`)}
+              </Text>
               {card.reason ? (
                 <Text variant="bodySmall" style={[styles.line, muted]}>
                   {t(`matters:card.reason.${card.reason}`)}
@@ -363,19 +368,40 @@ export function MatterPage({ matterId, onBack, autoBrief = false }: MatterPagePr
       ) : null}
 
       {page.address && (page.matter.status === 'active' || page.matter.status === 'paused') ? (
-        <Section title={t('matters:page.addEmailTitle')} testID="matters-page-add-email">
-          <Text variant="bodySmall" style={muted}>
-            {t('matters:page.addEmailHow')}
-          </Text>
-          <View style={[styles.address, emailBox]}>
-            <Text variant="titleSmall" selectable testID="matters-page-address">
-              {page.address}
+        // client feedback: the matter's own address stays out of sight until the owner asks for it
+        addEmailOpen ? (
+          <Section title={t('matters:page.addEmailTitle')} testID="matters-page-add-email">
+            <Text variant="bodySmall" style={muted}>
+              {t('matters:page.addEmailHow')}
             </Text>
-          </View>
-          <Text variant="bodySmall" style={muted}>
-            {t('matters:page.addEmailCopy')}
-          </Text>
-        </Section>
+            <View style={[styles.address, emailBox]}>
+              <Text variant="titleSmall" selectable testID="matters-page-address">
+                {page.address}
+              </Text>
+            </View>
+            <View style={styles.row}>
+              <MGButton
+                variant="filled"
+                icon="content-copy"
+                style={styles.rowButton}
+                onPress={() => {
+                  const address = page.address;
+                  if (address && copyText(address)) Toast.show({ type: 'success', text1: t('matters:page.addEmailCopied') });
+                }}
+                testID="matters-page-address-copy"
+              >
+                {t('matters:page.addEmailCopy')}
+              </MGButton>
+              <MGButton variant="ghost" style={styles.rowButton} onPress={() => setAddEmailOpen(false)} testID="matters-page-add-email-close">
+                {t('matters:page.addEmailClose')}
+              </MGButton>
+            </View>
+          </Section>
+        ) : (
+          <MGButton variant="tonal" icon="email-plus-outline" onPress={() => setAddEmailOpen(true)} testID="matters-page-add-email-open">
+            {t('matters:page.addEmailTitle')}
+          </MGButton>
+        )
       ) : null}
       <Section title={t('matters:ask.titleMatter')} testID="matters-page-ask">
         <AskPanel matterId={matterId} contactName={page.matter.contacts?.[0]} onChanged={() => void load()} autoBrief={autoBrief} testID="matters-page-ask-panel" />

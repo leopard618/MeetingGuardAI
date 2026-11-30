@@ -28,7 +28,7 @@ import * as logger from 'firebase-functions/logger';
 
 import { matterChangeRequestSchema, matterSetStatusRequestSchema, usageDayKey, type MatterDraftResponse, type MatterSetStatusResponse } from '../shared/aiContract';
 import { changeView, event, matterError, readable, requireCaller, requireSignedIn, runDraft, type MatterCaller, type MatterDeps, type Tokens } from './handlers';
-import { prefsOf, requireConsent } from './settings';
+import { prefsOf, requireConsent, scheduleDailySummary } from './settings';
 import { MATTER_LIMITS, changeHash, draftHash, mailboxOf, withModelCall, type MatterDoc, type PendingChange } from './model';
 import { nextActionAt } from './schedule';
 import { QUESTIONS, readBack } from './text';
@@ -202,5 +202,7 @@ async function confirmChange(caller: MatterCaller, matterId: string, hash: strin
   if (outcome === 'stale') throw matterError('stale_draft');
   if (outcome === 'ended') throw matterError('not_allowed', 'The new end date has already passed.');
   logger.info('matters.change_confirmed', { uid: caller.uid, matterId, letThemKnow });
+  // A5: a matter changed to "a daily summary instead of copies" needs the summary scheduled
+  if (outcome.mandate?.copyOwner === 'daily_summary') await scheduleDailySummary(caller.uid, deps);
   return { ...changeView(matterId, outcome), letThemKnow };
 }

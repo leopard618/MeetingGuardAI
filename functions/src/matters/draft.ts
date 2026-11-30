@@ -4,13 +4,15 @@
  * One model call with one strict function tool (propose_matter). The model only PROPOSES; code
  * then decides what is complete:
  * - a contact without an email address becomes a question (an address is never guessed): an
- *   address counts only when the user wrote exactly that whole address (addressesIn);
+ *   address counts only when the user wrote exactly that whole address (addressesIn), or said it
+ *   out loud ("emilio arroba gmail punto com", spoken.ts);
  * - model questions that repeat a code question (email, end date) are dropped;
  * - a missing end date, one in the past or more than MATTER_LIMITS.maxMandateDays away becomes
  *   a question;
  * - an address on our own mail domain is never a contact (it becomes a question);
- * - meeting windows are clipped to [now, end date]; if the user gave windows and none is left,
- *   that becomes a question (an empty list would mean any free time);
+ * - meeting windows are clipped to [now, end date] (a whole day such as "today" keeps its start, so
+ *   it stays a whole day and only working hours are offered); if the user gave windows and none is
+ *   left, that becomes a question (an empty list would mean any free time);
  * - a name the model put under the closing of the first email is removed (code signs it);
  * - a copy in cc needs the owner's verified email (else one summary a day);
  * - the result must pass the strict mandateSchema / firstEmailSchema, else the user is asked to
@@ -39,6 +41,7 @@ import {
   type ForwardedEmail,
   type Mandate,
 } from './model';
+import { spokenAddresses } from './spoken';
 import { QUESTIONS, formatDay, formatInstant, replySubject, senderName } from './text';
 
 export const PROPOSE_TOOL = 'propose_matter';
@@ -104,7 +107,9 @@ export const PROPOSE_MATTER_TOOL: ToolDefinition = {
       email_language: { type: 'string', enum: ['en', 'es'], description: 'Language of the emails to the contacts: the one the user asked for, else the user\'s language.' },
       first_email: obj(
         {
-          subject: str('Subject of the first email, short.'),
+          subject: str(
+            'Subject of the first email, in email_language: a few words that say what it is about, for example "Updated proposal" or "Meeting about the Q1 budget". Never only a day or a date such as "Today" or "Tomorrow".',
+          ),
           text: str(
             'Body of the first email, in email_language: greet the contacts by name, say on whose behalf you write, ask for what may_ask lists (and for availability when a meeting is needed). End with a short closing such as "Best," or "Saludos," and NO name after it: the assistant\'s name and a footer are added automatically. Never offer or accept money, prices or anything contractual, never promise anything beyond the goal.',
           ),
@@ -238,7 +243,7 @@ export function buildDraftMessages(ctx: DraftContext): PromptMessage[] {
   ];
   const defaults = ctx.defaults;
   if (defaults) system.push(defaultsRule(defaults, thread !== null));
-  const request = `<request>\n${ctx.request}\n</request>`;
+  const request = `<request>\n${spokenAddresses(ctx.request)}\n</request>`;
   return [
     { role: 'developer', content: system.join('\n') },
     { role: 'user', content: thread ? `${request}\n\n${forwardedBlock(thread)}` : request },
@@ -266,6 +271,27 @@ const MACHINE_DATE = /\b(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::\d{2})?
  * language ("Tue, Nov 17, 12:30 PM", "mar, 17 nov, 12:30"). The wall-clock value is kept as written
  * (it is already the user's local time), so no zone is applied.
  */
+/** Words that only say when (EN and ES): a subject made of them, dates and numbers says nothing. */
+const WHEN_WORDS =
+  /\b(?:today|tomorrow|tonight|now|urgent|this|next|week|morning|afternoon|evening|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|at|on|for|re|fw|fwd)\b/gi;
+const WHEN_WORDS_ES =
+  /(?:^|\s)(?:hoy|mañana|manana|ahora|urgente|esta|este|próxima|proxima|semana|que|viene|la|el|tarde|noche|lunes|martes|miércoles|miercoles|jueves|viernes|sábado|sabado|domingo|lun|mar|mié|mie|jue|vie|sáb|sab|dom|ene|enero|feb|febrero|marzo|abr|abril|mayo|jun|junio|jul|julio|ago|agosto|sept?|septiembre|oct|octubre|nov|noviembre|dic|diciembre|de|del|a|las|para)(?=\s|$)/gi;
+
+/** True when a subject says nothing about the matter ("Today", "Fri, Nov 27", "Mañana"). */
+export function weakSubject(subject: string): boolean {
+  const rest = ` ${subject.toLowerCase().replace(/[\d.,:;!?¡¿/()\-\u2013\u2014'"]+/g, ' ')} `
+    .replace(WHEN_WORDS, ' ')
+    .replace(WHEN_WORDS_ES, ' ')
+    .replace(WHEN_WORDS_ES, ' ')
+    .trim();
+  return rest.length < 3;
+}
+
+/** The first email's subject; the matter's title when the model wrote one that says nothing. */
+export function firstSubject(subject: string, title: string): string {
+  return weakSubject(subject) && title.trim() && !weakSubject(title) ? title.trim() : subject;
+}
+
 export function humanizeDates(text: string, language: Language): string {
   return text.replace(MACHINE_DATE, (whole, y: string, m: string, d: string, hh?: string, mm?: string) => {
     const ms = Date.UTC(Number(y), Number(m) - 1, Number(d), hh ? Number(hh) : 12, mm ? Number(mm) : 0);
@@ -359,7 +385,7 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
   if (contacts.length === 0) questions.push(QUESTIONS.contact(ctx.language));
   // an address is used only when the user wrote exactly that whole address (A4 part 2: or it is
   // the sender a verified forward names; never an address quoted inside the forwarded text)
-  const written = addressesIn(ctx.request);
+  const written = addressesIn(spokenAddresses(ctx.request));
   if (ctx.thread?.from) written.add(ctx.thread.from.email.toLowerCase());
   let askedForEmail = contacts.length === 0;
   for (const c of contacts) {
@@ -405,10 +431,15 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
 
   const endLimit = Date.parse(endsAt);
   const windows = p.meeting.windows
-    .map((w) => ({
-      start: Math.max(resolveLocalDateTime(w.start, ctx.timeZone)?.getTime() ?? NaN, nowMs),
-      end: Math.min(resolveLocalDateTime(w.end, ctx.timeZone)?.getTime() ?? NaN, endLimit),
-    }))
+    .map((w) => {
+      const start = resolveLocalDateTime(w.start, ctx.timeZone)?.getTime() ?? NaN;
+      const end = Math.min(resolveLocalDateTime(w.end, ctx.timeZone)?.getTime() ?? NaN, endLimit);
+      // a whole day ("today": 00:00 to the end of the day) keeps its start, so it stays a whole day
+      // and only working hours are offered (moved to now it would allow any hour, like 5:00); the
+      // search never offers a time before now anyway
+      const wholeDay = /T00:00$/.test(w.start.trim()) && end > nowMs;
+      return { start: wholeDay ? start : Math.max(start, nowMs), end };
+    })
     .filter((w) => Number.isFinite(w.start) && Number.isFinite(w.end) && w.start < w.end)
     .slice(0, MATTER_LIMITS.maxTimeWindows)
     .map((w) => ({ start: new Date(w.start).toISOString(), end: new Date(w.end).toISOString() }));
@@ -437,7 +468,7 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
   // A4 part 2: the reply to a watched thread keeps its subject ("Re: ..."), set by code
   const threadSubject = ctx.thread?.subject.trim() ?? '';
   const firstEmail = firstEmailSchema.safeParse({
-    subject: threadSubject ? clean(replySubject(threadSubject), MATTER_LIMITS.subjectChars) : clean(humanizeDates(p.first_email.subject, p.email_language), MATTER_LIMITS.subjectChars),
+    subject: threadSubject ? clean(replySubject(threadSubject), MATTER_LIMITS.subjectChars) : clean(firstSubject(humanizeDates(p.first_email.subject, p.email_language), p.title), MATTER_LIMITS.subjectChars),
     // the possessive form too: the model may sign "Ana Lopez's AI assistant" on its own
     text: clean(
       humanizeDates(stripSignature(p.first_email.text, [ctx.ownerName, senderName(ctx.ownerName, p.email_language), `${ctx.ownerName}'s AI assistant`]), p.email_language),

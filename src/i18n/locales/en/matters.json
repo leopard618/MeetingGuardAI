@@ -55,7 +55,7 @@
       "spend": "Today's assistant limit is reached. Try again tomorrow.",
       "open_matters": "You have too many matters running. Finish or cancel one first."
     },
-    "consent": "Agree to how the assistant uses your data first. Open the assistant again to see it."
+    "consent": "Agree to how the assistant uses your data first."
   },
   "open": {
     "title": "Open matters",
@@ -98,8 +98,10 @@
     "firstFailed": "The first email was not sent. You can try again, or cancel the matter.",
     "firstUnknown": "It is not clear whether the first email went out. It is never sent twice; your copy shows whether it arrived.",
     "addEmailTitle": "Add an email to this matter",
-    "addEmailHow": "Forward an email of this conversation from your connected Outlook to this address. The assistant reads it and prepares a reply for you to approve.",
-    "addEmailCopy": "Tap and hold the address to copy it.",
+    "addEmailHow": "Forward the email to this address. The assistant prepares a reply for you to approve.",
+    "addEmailCopy": "Copy address",
+    "addEmailCopied": "Address copied.",
+    "addEmailClose": "Close",
     "manage": "Manage this matter",
     "needYou_one": "{{count}} thing waits for you",
     "needYou_other": "{{count}} things wait for you"
@@ -117,7 +119,8 @@
       "unclear": "I could not tell what this reply wants",
       "bounce": "An email could not be delivered",
       "many_replies": "Many replies today",
-      "owner_email": "Email ready to send"
+      "owner_email": "Email ready to send",
+      "owner_confirmed": "Book this meeting?"
     },
     "reason": {
       "money": "It is about money or prices, which I never handle.",
@@ -140,7 +143,8 @@
       "ask_before_booking": "The time is free. Book it with one tap.",
       "no_meeting": "A meeting is not part of this matter.",
       "owner_message": "You asked me to write this. Nothing is sent until you tap Send.",
-      "meeting_moved": "You moved the meeting. Send this so they know the new time."
+      "meeting_moved": "You moved the meeting. Send this so they know the new time.",
+      "owner_confirmed": "You confirmed this time in your email. Book it with one tap, and I let them know."
     },
     "guard": {
       "title": "Check before sending, it mentions:",
@@ -332,7 +336,7 @@
     "open": "Assistant settings",
     "title": "Assistant settings",
     "identity": "Sending",
-    "addressHint": "The assistant's own address. Replies always come back to it.",
+    "addressHint": "The assistant sends from this address when it does not use your mailbox, and you forward emails here to watch a thread. Each matter has its own reply address on this domain, so every reply comes back to the right matter.",
     "sendFromMailbox": "New matters send from my mailbox",
     "followUps": "Follow-ups",
     "everyDays": "Every how many days",

@@ -36,6 +36,7 @@ import {
   type MatterSettingsResponse,
 } from '../shared/aiContract';
 import { addDaysToLocalDate, toLocalDateTime, zonedDateTimeToUtcIso } from '../shared/time';
+import { isValidTimeZone } from '../assistant/time';
 import { event, matterError, readable, requireCaller, requireSignedIn, type MatterCaller, type MatterDeps } from './handlers';
 import { MATTER_PREFS_COLLECTION, MATTER_LIMITS, draftHash, mailboxOf, type MatterDoc } from './model';
 import { SUMMARY_TEXT, readBack } from './text';
@@ -71,8 +72,9 @@ export interface PrefsStore {
 export function firestorePrefsStore(db: Firestore): PrefsStore {
   const docs = db.collection(MATTER_PREFS_COLLECTION);
   const parse = (data: unknown): PrefsRecord | null => {
+    if (data === undefined) return null;
     const parsed = prefsRecordSchema.safeParse(data);
-    return parsed.success ? parsed.data : null;
+    return parsed.success ? parsed.data : salvageRecord(data);
   };
   return {
     async get(uid) {
@@ -106,6 +108,32 @@ export function firestorePrefsStore(db: Firestore): PrefsStore {
 
 export function defaultRecord(uid: string, timeZone: string, nowIso: string): PrefsRecord {
   return { uid, prefs: DEFAULT_MATTER_PREFS, timeZone, consent: null, summaryNextAt: null, updatedAt: nowIso };
+}
+
+/**
+ * A stored record that does not match the schema (a field missing, or one this version does not
+ * know) keeps every field that still reads; only the others fall back to their defaults. Reading
+ * it as missing would let the next save or consent overwrite the owner's settings with the defaults.
+ */
+export function salvageRecord(data: unknown): PrefsRecord | null {
+  if (typeof data !== 'object' || data === null) return null;
+  const raw = data as Record<string, unknown>;
+  const uid = typeof raw.uid === 'string' && raw.uid ? raw.uid.slice(0, 128) : null;
+  if (!uid) return null;
+  const field = <T>(schema: z.ZodType<T>, value: unknown, fallback: T): T => {
+    const parsed = schema.safeParse(value);
+    return parsed.success ? parsed.data : fallback;
+  };
+  const record: PrefsRecord = {
+    uid,
+    prefs: field(matterPrefsSchema, raw.prefs, DEFAULT_MATTER_PREFS),
+    timeZone: field(timeZoneSchema, raw.timeZone, 'UTC'),
+    consent: field(prefsRecordSchema.shape.consent, raw.consent, null),
+    summaryNextAt: field(prefsRecordSchema.shape.summaryNextAt, raw.summaryNextAt, null),
+    updatedAt: field(isoDateTimeSchema, raw.updatedAt, new Date(0).toISOString()),
+  };
+  logger.warn('matters.prefs_salvaged', { uid });
+  return record;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -186,6 +214,10 @@ async function settingsAction(callerIn: MatterCaller | null, data: unknown, deps
   }
   if (!store) throw matterError('not_configured');
   const nowIso = deps.now().toISOString();
+  if (!isValidTimeZone(request.timeZone)) {
+    requireSignedIn(callerIn);
+    throw matterError('invalid_request');
+  }
   if (request.action === 'consent') {
     const caller = requireSignedIn(callerIn);
     if (request.version !== MATTER_CONSENT_VERSION) throw matterError('invalid_request', 'This consent text is out of date. Update the app.');
@@ -319,6 +351,8 @@ export async function runDailySummaries(deps: MatterDeps, limit: number): Promis
   let sent = 0;
   for (const record of await deps.prefs.dueSummaries(nowIso, limit)) {
     const uid = record.uid;
+    const due = record.summaryNextAt ? Date.parse(record.summaryNextAt) : now.getTime();
+    let claimed = false;
     try {
       const running = (await deps.store.listMatters(uid, ['active', 'paused'])).filter(({ doc }) => doc.mandate?.copyOwner === 'daily_summary');
       if (running.length === 0) {
@@ -334,18 +368,25 @@ export async function runDailySummaries(deps: MatterDeps, limit: number): Promis
         const lines = summaryLines(doc.title, events, since, language);
         if (lines.length) blocks.push(lines);
       }
+      // the next summary is set BEFORE this one goes out, so a write that fails after the send can
+      // never send it twice; a send that fails puts this one back for the next ticks
+      await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso);
+      claimed = true;
       if (owner?.ownerEmail && blocks.length) {
         await sendSummary(uid, owner, blocks, language, deps);
         sent += 1;
       }
-      await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso);
     } catch (error) {
       // tried again on the next ticks for SUMMARY_RETRY_MS, then that day's summary is skipped
       // (never an attempt every 15 minutes for ever)
-      const due = record.summaryNextAt ? Date.parse(record.summaryNextAt) : now.getTime();
       const giveUp = now.getTime() - due >= SUMMARY_RETRY_MS;
       logger.error('matters.summary_failed', { uid, giveUp, errorName: error instanceof Error ? error.name : 'unknown' });
-      if (giveUp) await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso).catch(() => undefined);
+      try {
+        if (claimed && !giveUp) await deps.prefs.setSummaryNext(uid, new Date(due).toISOString(), nowIso);
+        else if (!claimed && giveUp) await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso);
+      } catch {
+        // the next tick reads the record again
+      }
     }
   }
   return sent;

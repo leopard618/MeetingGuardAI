@@ -230,7 +230,29 @@ to users: the assistant stays switched off in every release until its beta (A10)
     page shown as cards, the timeline as a line of dots, and "Manage this matter";
   - on the matter page: "Try again" or cancel for a first email that did not go out, and "Add an
     email to this matter" (forward one from your Outlook to the matter's address);
-  - new callables matterSettings and matterDigest, the HTTP function matterStream.
+  - new callables matterSettings and matterDigest, the HTTP function matterStream;
+  - after the full check: a meeting stays in "Today" and gets its briefing after its matter is done;
+    a new "briefing before" time or a renamed matter moves the notification already scheduled;
+    follow-ups in "Today" show when they really go out (working hours); the consent shows whenever
+    the server asks for it and nothing shows before the first load; the Android back button and
+    the iOS swipe on the settings page ask before losing changes; sign-out removes the last
+    account's briefings and count; only the app's own notification starts a briefing; one voice
+    at a time; the owner's own reply from Outlook to a matter is not read as a forward; a change
+    to "a daily summary" schedules it; the summary is never sent twice and never stops the tick;
+    "brief me" counts both model calls on the daily cap; an unreadable settings record keeps the
+    owner's settings;
+  - from the client's test: the first email's subject always says what it is about (one that only
+    names a day, like "Today", becomes the matter's title); the matter's reply address carries the
+    assistant's name ("AI assistant for <owner>"), and the From name never carries the signature
+    line; the settings explain the assistant's address and each matter's own reply address.
+  - simpler, from the client's second test: what the owner says is added to what they typed
+    (never in its place), and an email address said out loud ("emilio arroba gmail punto com",
+    "ana at acme dot com") is written as the address, in the app and on the server, so it is not
+    asked again; a matter's own address is shown only after "Add an email to this matter", with a
+    Copy button; when the owner confirms a meeting time from their own address, one model read
+    makes a "Book this meeting?" card ('owner_confirmed') that books with one tap (such an email
+    still never books or sends anything by itself); a briefing is three or four short sentences
+    in plain words, and the voice plays with the iPhone's silent switch on.
 
 ## [1.6.0] - Unreleased (V2 Stage 2, branch `v2`)
 

@@ -4,8 +4,10 @@
  * not depend on the owner opening the matters screen. When a session starts and whenever the app
  * comes to the foreground (at most once per DIGEST_REFRESH_MIN_MS), while the assistant is on in
  * this build and someone is signed in: matterDigest, then rememberDigest and scheduleBriefings, then
- * onUpdated (AppRoot: the briefing scheduler reconciles with the new count). Every failure is
- * quiet: the digest is a convenience, and the matters screen loads it again anyway.
+ * onUpdated (AppRoot: the briefing scheduler reconciles with the new count). When the session ends,
+ * the count and the briefing notifications of that account go (forgetAssistant), and a refresh
+ * still running for it is dropped. Every failure is quiet: the digest is a convenience, and the
+ * matters screen loads it again anyway.
  * Notifications sent from the server come with A8. Nothing the owner wrote is logged.
  */
 import { AppState } from 'react-native';
@@ -18,7 +20,7 @@ import { toBaseLanguage } from '../../core/types';
 import { env } from '../../config/env';
 import { auth } from '../../config/firebase';
 import { getLanguage, t } from '../../i18n';
-import { rememberDigest, scheduleBriefings } from './assistantNotifications';
+import { forgetAssistant, rememberDigest, scheduleBriefings } from './assistantNotifications';
 import { matterService } from './matterService';
 
 const log = createLogger('matters.digest');
@@ -34,6 +36,8 @@ export interface DigestRefreshDeps {
   digest(language: Language, timeZone: string): Promise<MatterDigestResponse>;
   /** Keeps the count and schedules the briefing notifications (assistantNotifications.ts). */
   apply(digest: MatterDigestResponse): Promise<void>;
+  /** Sign-out: removes the count and the briefing notifications. */
+  forget(): Promise<void>;
   subscribeAppState(listener: (state: string) => void): () => void;
   now(): number;
 }
@@ -48,6 +52,7 @@ const defaultDeps: DigestRefreshDeps = {
     await rememberDigest(digest);
     await scheduleBriefings(digest, { title: (title) => t('matters:brief.notificationTitle', { title }), body: t('matters:brief.notificationBody') });
   },
+  forget: forgetAssistant,
   subscribeAppState: (listener) => {
     const subscription = AppState.addEventListener('change', listener);
     return () => subscription.remove();
@@ -64,12 +69,22 @@ export function startAssistantDigestRefresh(
   /** When the digest was last fetched; null: not yet in this session. */
   let last: number | null = null;
   let running = false;
+  /** A forced refresh asked for while one was running (a new session): it runs right after. */
+  let again = false;
+  /** Bumped when a session ends: a refresh started before it is not applied. */
+  let session = 0;
   const refresh = async (force: boolean): Promise<void> => {
-    if (running || !deps.enabled() || !deps.signedIn()) return;
+    if (running) {
+      if (force) again = true;
+      return;
+    }
+    if (!deps.enabled() || !deps.signedIn()) return;
     if (!force && last !== null && deps.now() - last < DIGEST_REFRESH_MIN_MS) return;
     running = true;
+    const mine = session;
     try {
       const digest = await deps.digest(deps.language(), deps.timeZone());
+      if (mine !== session) return;
       last = deps.now();
       await deps.apply(digest);
       options.onUpdated?.();
@@ -77,11 +92,17 @@ export function startAssistantDigestRefresh(
       log.warn('the assistant digest was not refreshed', error);
     } finally {
       running = false;
+      if (again) {
+        again = false;
+        void refresh(true);
+      }
     }
   };
   const offStarted = events.on('session:started', () => void refresh(true));
   const offEnded = events.on('session:ended', () => {
     last = null;
+    session += 1;
+    void deps.forget().then(() => options.onUpdated?.());
   });
   const offAppState = deps.subscribeAppState((state) => {
     if (state === 'active') void refresh(false);

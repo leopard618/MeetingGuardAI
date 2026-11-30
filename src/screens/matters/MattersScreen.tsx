@@ -39,7 +39,7 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useCallback, useEffect, useState, type ComponentProps, type ReactElement } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
-import { IconButton, Switch, Text, TextInput } from 'react-native-paper';
+import { ActivityIndicator, IconButton, Switch, Text, TextInput } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
 
 import { Badge, Banner, Card, ListGroup, ListRow, MGButton } from '../../components/ui';
@@ -66,7 +66,8 @@ import { ScreenBody, Section } from '../shared/Section';
 import { AskPanel } from './AskPanel';
 import { AssistantSettings } from './AssistantSettings';
 import { MatterPage } from './MatterPage';
-import { matterErrorKey } from './matterErrors';
+import { matterErrorKey, onConsentRequired } from './matterErrors';
+import { typedPart } from './matterVoice';
 import { useMatterVoice } from './useMatterVoice';
 
 export { matterErrorKey };
@@ -104,8 +105,10 @@ function doneFor(result: MatterConfirmResponse): Done {
 /** A5: React Navigation passes the route; a briefing notification sets matterId (and brief). */
 export interface MattersScreenProps {
   route?: { params?: { matterId?: string; brief?: boolean } | undefined };
-  navigation?: { goBack(): void; setParams?(params: Record<string, unknown>): void };
+  navigation?: { goBack(): void; setParams?(params: Record<string, unknown>): void } & SettingsNavigation;
 }
+
+type SettingsNavigation = NonNullable<ComponentProps<typeof AssistantSettings>['navigation']>;
 
 export function MattersScreen({ route, navigation }: MattersScreenProps = {}): ReactElement {
   const t = useT();
@@ -128,6 +131,10 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   const [settings, setSettings] = useState<MatterSettingsResponse | null>(null);
   const [digest, setDigest] = useState<MatterDigestResponse | null>(null);
   const [view, setView] = useState<'main' | 'settings'>('main');
+  /** The first load finished (until then nothing is shown: the consent may still be needed). */
+  const [loaded, setLoaded] = useState(false);
+  /** A model call answered consent_required (also when the settings could not be read). */
+  const [needConsent, setNeedConsent] = useState(false);
   const [autoBrief, setAutoBrief] = useState(false);
   /** A3: the matter was dictated, so the assistant answers aloud. */
   const [spoken, setSpoken] = useState(false);
@@ -161,6 +168,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     setWatch(watching);
     setSettings(prefs);
     setDigest(today);
+    setLoaded(true);
     if (today) {
       void rememberDigest(today);
       void scheduleBriefings(today, { title: (title) => t('matters:brief.notificationTitle', { title }), body: t('matters:brief.notificationBody') });
@@ -173,6 +181,8 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     };
     start();
   }, [loadOpen]);
+
+  useEffect(() => onConsentRequired(() => setNeedConsent(true)), []);
 
   // A5: a briefing notification opens its matter and starts the briefing
   const routeMatterId = route?.params?.matterId;
@@ -190,6 +200,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   const agree = (): Promise<void> =>
     run('consent', async () => {
       setSettings(await matterService.giveConsent(MATTER_CONSENT_VERSION, getDeviceTimeZone()));
+      setNeedConsent(false);
     });
 
   const run = useCallback(
@@ -271,20 +282,26 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       setDone(doneFor(result));
     });
 
-  /** A finished dictation: the matter, an answer to its questions, or a yes to the read-back. */
-  const heard = (text: string, autoSend: boolean): void => {
+  /**
+   * A finished dictation: the matter, an answer to its questions, or a yes to the read-back. `text`
+   * is what was typed plus what was said; a yes or no is read from what was said only.
+   */
+  const heard = (text: string, autoSend: boolean, spokenWords: string = text): void => {
     setSpoken(true);
     if (!draft) {
       setRequest(text);
       if (autoSend) void prepare(text, 'voice');
       return;
     }
-    const command = draft.draftHash ? voiceCommand(text, base) : null;
+    const command = draft.draftHash ? voiceCommand(spokenWords, base) : null;
+    // a yes or no to the read-back leaves the box as it was typed
     if (command === 'confirm' && autoSend) {
+      setAnswer(typedPart(text, spokenWords));
       void confirm();
       return;
     }
     if (command === 'cancel') {
+      setAnswer(typedPart(text, spokenWords));
       voice.stopSpeaking();
       return;
     }
@@ -294,8 +311,9 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
 
   const voice = useMatterVoice({
     language: base,
+    typed: () => (draft ? answer : request),
     onTranscript: (text) => (draft ? setAnswer(text) : setRequest(text)),
-    onFinal: (text, meta) => heard(text, meta.autoSend),
+    onFinal: (text, meta) => heard(text, meta.autoSend, meta.spoken),
     onProblem: (problem) => Toast.show({ type: 'info', text1: t(`ai:voice.${problem}`) }),
   });
 
@@ -355,46 +373,19 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     </ListGroup>
   );
 
-  if (done) {
+  // nothing until the first load answered: the consent may be needed (and a matter from a
+  // notification must not start its briefing before it)
+  if (!loaded) {
     return (
       <ScreenBody>
-        {done.kind === 'sent' ? <Banner tone="info" icon="check-circle-outline" text={t('matters:result.sent')} testID="matters-sent" /> : null}
-        {done.kind === 'cancelled' ? <Banner tone="info" text={t('matters:result.cancelled')} testID="matters-cancelled" /> : null}
-        {done.kind === 'not_sent' ? (
-          <>
-            <Banner tone="warning" text={t('matters:result.notSent')} testID="matters-not-sent" />
-            <MGButton style={styles.action} onPress={() => void confirm()} loading={busy === 'confirm'} disabled={busy !== null} testID="matters-retry">
-              {t('matters:result.retry')}
-            </MGButton>
-          </>
-        ) : null}
-        {done.kind === 'sending' ? (
-          <>
-            <Banner tone="info" text={t('matters:result.sending')} testID="matters-sending" />
-            <MGButton style={styles.action} onPress={() => void confirm()} loading={busy === 'confirm'} disabled={busy !== null} testID="matters-check-again">
-              {t('matters:result.checkAgain')}
-            </MGButton>
-          </>
-        ) : null}
-        {/* no retry: the email may have gone out, and it is never sent twice. "Your copy shows whether
-            it arrived" only with a copy, and not after a 406: then the copy arrives, the contact's does not */}
-        {done.kind === 'unknown' ? (
-          <Banner
-            tone="warning"
-            text={t(draft?.firstEmail?.cc.length && !done.inactiveRecipient ? 'matters:result.unknown' : 'matters:result.unknownNoCopy')}
-            testID="matters-unknown"
-          />
-        ) : null}
-        <MGButton variant="tonal" style={styles.action} onPress={startOver} disabled={busy !== null} testID="matters-new">
-          {t('matters:newMatter')}
-        </MGButton>
-        {done.kind !== 'cancelled' ? cancelRow : null}
+        <ActivityIndicator style={styles.loading} testID="matters-loading" />
       </ScreenBody>
     );
   }
 
-  // A5: the consent before first use (the server refuses model calls without it)
-  if (settings && (!settings.consent || settings.consent.version < settings.consentVersion)) {
+  // A5: the consent before first use (the server refuses model calls without it), also when a
+  // model call answered consent_required
+  if (needConsent || (settings && (!settings.consent || settings.consent.version < settings.consentVersion))) {
     return (
       <ScreenBody>
         <View testID="matters-consent">
@@ -434,7 +425,45 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   if (openMatterId) {
     return (
       <ScreenBody>
-        <MatterPage matterId={openMatterId} onBack={closeMatter} autoBrief={autoBrief} />
+        <MatterPage key={openMatterId} matterId={openMatterId} onBack={closeMatter} autoBrief={autoBrief} />
+      </ScreenBody>
+    );
+  }
+
+  if (done) {
+    return (
+      <ScreenBody>
+        {done.kind === 'sent' ? <Banner tone="info" icon="check-circle-outline" text={t('matters:result.sent')} testID="matters-sent" /> : null}
+        {done.kind === 'cancelled' ? <Banner tone="info" text={t('matters:result.cancelled')} testID="matters-cancelled" /> : null}
+        {done.kind === 'not_sent' ? (
+          <>
+            <Banner tone="warning" text={t('matters:result.notSent')} testID="matters-not-sent" />
+            <MGButton style={styles.action} onPress={() => void confirm()} loading={busy === 'confirm'} disabled={busy !== null} testID="matters-retry">
+              {t('matters:result.retry')}
+            </MGButton>
+          </>
+        ) : null}
+        {done.kind === 'sending' ? (
+          <>
+            <Banner tone="info" text={t('matters:result.sending')} testID="matters-sending" />
+            <MGButton style={styles.action} onPress={() => void confirm()} loading={busy === 'confirm'} disabled={busy !== null} testID="matters-check-again">
+              {t('matters:result.checkAgain')}
+            </MGButton>
+          </>
+        ) : null}
+        {/* no retry: the email may have gone out, and it is never sent twice. "Your copy shows whether
+            it arrived" only with a copy, and not after a 406: then the copy arrives, the contact's does not */}
+        {done.kind === 'unknown' ? (
+          <Banner
+            tone="warning"
+            text={t(draft?.firstEmail?.cc.length && !done.inactiveRecipient ? 'matters:result.unknown' : 'matters:result.unknownNoCopy')}
+            testID="matters-unknown"
+          />
+        ) : null}
+        <MGButton variant="tonal" style={styles.action} onPress={startOver} disabled={busy !== null} testID="matters-new">
+          {t('matters:newMatter')}
+        </MGButton>
+        {done.kind !== 'cancelled' ? cancelRow : null}
       </ScreenBody>
     );
   }
@@ -453,6 +482,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
         }}
         onSaved={setSettings}
         onMailbox={setMailbox}
+        navigation={navigation}
       />
     );
   }
@@ -765,6 +795,7 @@ const styles = StyleSheet.create({
   hint: { marginBottom: spacing.md },
   grow: { flex: 1 },
   hero: { marginBottom: spacing.lg, padding: spacing.lg, rowGap: spacing.xs },
+  loading: { marginTop: spacing.xl },
   heroTitle: { marginTop: spacing.sm },
   heroRow: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.md },
   heroBadges: { flexDirection: 'row', marginTop: spacing.md },

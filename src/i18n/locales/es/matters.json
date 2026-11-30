@@ -55,7 +55,7 @@
       "spend": "Hoy se ha alcanzado el límite del asistente. Inténtalo mañana.",
       "open_matters": "Tienes demasiados asuntos en marcha. Termina o cancela uno primero."
     },
-    "consent": "Primero acepta cómo usa el asistente tus datos. Vuelve a abrir el asistente para verlo."
+    "consent": "Primero acepta cómo usa el asistente tus datos."
   },
   "open": {
     "title": "Asuntos abiertos",
@@ -98,8 +98,10 @@
     "firstFailed": "El primer correo no se envió. Puedes intentarlo de nuevo o cancelar el asunto.",
     "firstUnknown": "No está claro si el primer correo salió. Nunca se envía dos veces; tu copia muestra si llegó.",
     "addEmailTitle": "Añadir un correo a este asunto",
-    "addEmailHow": "Reenvía un correo de esta conversación desde tu Outlook conectado a esta dirección. El asistente lo lee y prepara una respuesta para que la apruebes.",
-    "addEmailCopy": "Mantén pulsada la dirección para copiarla.",
+    "addEmailHow": "Reenvía el correo a esta dirección. El asistente prepara una respuesta para que la apruebes.",
+    "addEmailCopy": "Copiar dirección",
+    "addEmailCopied": "Dirección copiada.",
+    "addEmailClose": "Cerrar",
     "manage": "Gestionar este asunto",
     "needYou_one": "{{count}} cosa te espera",
     "needYou_other": "{{count}} cosas te esperan"
@@ -117,7 +119,8 @@
       "unclear": "No he sabido qué pide esta respuesta",
       "bounce": "Un correo no se ha podido entregar",
       "many_replies": "Muchas respuestas hoy",
-      "owner_email": "Correo listo para enviar"
+      "owner_email": "Correo listo para enviar",
+      "owner_confirmed": "¿Reservar esta reunión?"
     },
     "reason": {
       "money": "Trata de dinero o precios, algo que nunca gestiono.",
@@ -140,7 +143,8 @@
       "ask_before_booking": "La hora está libre. Resérvala con un toque.",
       "no_meeting": "Una reunión no forma parte de este asunto.",
       "owner_message": "Me pediste que escribiera esto. No se envía nada hasta que toques Enviar.",
-      "meeting_moved": "Has movido la reunión. Envía esto para que sepa la nueva hora."
+      "meeting_moved": "Has movido la reunión. Envía esto para que sepa la nueva hora.",
+      "owner_confirmed": "Confirmaste esta hora en tu correo. Resérvala con un toque y se lo confirmo."
     },
     "guard": {
       "title": "Revísalo antes de enviar, menciona:",
@@ -332,7 +336,7 @@
     "open": "Ajustes del asistente",
     "title": "Ajustes del asistente",
     "identity": "Envío",
-    "addressHint": "La dirección propia del asistente. Las respuestas siempre vuelven a ella.",
+    "addressHint": "El asistente envía desde esta dirección cuando no usa tu buzón, y aquí reenvías los correos para seguir un hilo. Cada asunto tiene su propia dirección de respuesta en este dominio, así cada respuesta vuelve al asunto correcto.",
     "sendFromMailbox": "Los asuntos nuevos se envían desde mi buzón",
     "followUps": "Recordatorios",
     "everyDays": "Cada cuántos días",

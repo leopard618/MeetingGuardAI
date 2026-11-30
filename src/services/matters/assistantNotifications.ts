@@ -9,6 +9,7 @@
  *   briefingMinutes before it ("mgmatter:" identifiers, disjoint from the alert engine's "mg:",
  *   the tasks' "mgtask:" and the briefing's "mgbrief:"). Tapping it opens the matter and starts the
  *   briefing (meetingguardai://matters?matter=<id>&brief=1).
+ * - forgetAssistant (on sign-out) removes both, so the next account never sees the last one's.
  * Nothing the owner wrote is stored: a count and a time, and the titles inside the notifications.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -75,18 +76,34 @@ export async function scheduleBriefings(
   try {
     const planned = plannedBriefings(digest, now);
     const wanted = new Set(planned.map((p) => p.id));
-    const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).map((n) => n.identifier).filter((id) => id.startsWith(`${MATTER_NOTIFICATION_PREFIX}:`));
-    for (const id of scheduled) if (!wanted.has(id)) await Notifications.cancelScheduledNotificationAsync(id);
-    const have = new Set(scheduled);
+    const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).filter((n) => n.identifier.startsWith(`${MATTER_NOTIFICATION_PREFIX}:`));
+    for (const n of scheduled) if (!wanted.has(n.identifier)) await Notifications.cancelScheduledNotificationAsync(n.identifier);
+    // one already scheduled is kept only when it fires at the same time with the same title (a new
+    // "briefing before" setting or a renamed matter moves or rewrites it)
+    const have = new Map(scheduled.map((n) => [n.identifier, n.content]));
     for (const p of planned) {
-      if (have.has(p.id)) continue;
+      const title = text.title(p.title);
+      const current = have.get(p.id);
+      if (current && current.title === title && (current.data as { fireAt?: unknown } | null | undefined)?.fireAt === p.fireAt) continue;
+      if (current) await Notifications.cancelScheduledNotificationAsync(p.id);
       await Notifications.scheduleNotificationAsync({
         identifier: p.id,
-        content: { title: text.title(p.title), body: text.body, data: { url: matterBriefingUrl(p.matterId) }, sound: 'default', autoDismiss: true },
+        content: { title, body: text.body, data: { url: matterBriefingUrl(p.matterId), fireAt: p.fireAt }, sound: 'default', autoDismiss: true },
         trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: new Date(p.fireAt), channelId: channelFor('briefing', true) },
       });
     }
   } catch (error) {
     log.warn('briefing notifications not scheduled', error);
+  }
+}
+
+/** Sign-out: the last account's count and briefing notifications go (they name its matters). */
+export async function forgetAssistant(): Promise<void> {
+  try {
+    await AsyncStorage.removeItem(CACHE_KEY);
+    const scheduled = (await Notifications.getAllScheduledNotificationsAsync()).map((n) => n.identifier).filter((id) => id.startsWith(`${MATTER_NOTIFICATION_PREFIX}:`));
+    for (const id of scheduled) await Notifications.cancelScheduledNotificationAsync(id);
+  } catch (error) {
+    log.warn('assistant notifications not cleared', error);
   }
 }

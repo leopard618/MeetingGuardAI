@@ -32,6 +32,7 @@ function setup(overrides: Partial<DigestRefreshDeps> = {}) {
     timeZone: () => 'Asia/Dubai',
     digest: jest.fn(async () => DIGEST),
     apply: jest.fn(async () => undefined),
+    forget: jest.fn(async () => undefined),
     subscribeAppState: (listener) => {
       appListener = listener;
       return () => {
@@ -70,6 +71,27 @@ describe('startAssistantDigestRefresh', () => {
     ctx.app('active');
     await flush();
     expect(ctx.deps.digest).toHaveBeenCalledTimes(3);
+  });
+
+  it('sign-out forgets the account\'s digest; a refresh still running for it is dropped', async () => {
+    let answer: (digest: MatterDigestResponse) => void = () => undefined;
+    const ctx = setup({ digest: jest.fn(() => new Promise<MatterDigestResponse>((resolve) => (answer = resolve))) });
+    await flush();
+    ctx.events.emit('session:ended', {} as AppEventMap['session:ended']);
+    await flush();
+    expect(ctx.deps.forget).toHaveBeenCalledTimes(1);
+    expect(ctx.onUpdated).toHaveBeenCalledTimes(1);
+    // the next account signs in while the old refresh is still waiting: it runs right after
+    ctx.events.emit('session:started', { uid: 'u2' } as AppEventMap['session:started']);
+    answer(DIGEST);
+    await flush();
+    await flush();
+    expect(ctx.deps.digest).toHaveBeenCalledTimes(2);
+    answer({ ...DIGEST, needsYou: 5 });
+    await flush();
+    // only the new account's digest was applied
+    expect(ctx.deps.apply).toHaveBeenCalledTimes(1);
+    expect(ctx.deps.apply).toHaveBeenCalledWith({ ...DIGEST, needsYou: 5 });
   });
 
   it('nothing while the assistant is off or nobody is signed in; a failure is quiet', async () => {

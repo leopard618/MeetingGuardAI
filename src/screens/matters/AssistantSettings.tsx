@@ -13,8 +13,8 @@
  * leaving with changes not saved asks first.
  * Every string lives in the "matters" namespace (EN + ES).
  */
-import { useState, type ReactElement } from 'react';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { Alert, BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { Chip, IconButton, ProgressBar, SegmentedButtons, Switch, Text, TextInput, TouchableRipple } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
 
@@ -37,6 +37,11 @@ export interface AssistantSettingsProps {
   onBack(): void;
   onSaved(settings: MatterSettingsResponse): void;
   onMailbox(mailbox: MatterMailboxResponse): void;
+  /** React Navigation: leaving the screen with changes not saved asks first. */
+  navigation?: {
+    addListener?(event: 'beforeRemove', listener: (event: { preventDefault(): void; data: { action: unknown } }) => void): () => void;
+    dispatch?(action: unknown): void;
+  };
 }
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0] as const;
@@ -101,7 +106,7 @@ function Label({ children }: { children: string }): ReactElement {
   );
 }
 
-export function AssistantSettings({ settings, mailbox, usage, language, onBack, onSaved, onMailbox }: AssistantSettingsProps): ReactElement {
+export function AssistantSettings({ settings, mailbox, usage, language, onBack, onSaved, onMailbox, navigation }: AssistantSettingsProps): ReactElement {
   const t = useT();
   const { colors } = useAppTheme();
   const [saved, setSaved] = useState<MatterPrefs>(settings.prefs);
@@ -160,6 +165,31 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
       { text: t('matters:settings.discardConfirm'), style: 'destructive', onPress: onBack },
     ]);
   };
+
+  // the Android back button does what the back arrow does (back to the assistant, asking first
+  // when something is not saved)
+  const backRef = useRef(back);
+  useEffect(() => {
+    backRef.current = back;
+  });
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      backRef.current();
+      return true;
+    });
+    return () => subscription.remove();
+  }, []);
+  // leaving the whole screen another way (the iOS swipe) asks too while something is not saved
+  useEffect(() => {
+    if (!dirty || !navigation?.addListener) return undefined;
+    return navigation.addListener('beforeRemove', (event) => {
+      event.preventDefault();
+      Alert.alert(t('matters:settings.discardTitle'), t('matters:settings.discardMessage'), [
+        { text: t('matters:settings.discardKeep'), style: 'cancel' },
+        { text: t('matters:settings.discardConfirm'), style: 'destructive', onPress: () => navigation.dispatch?.(event.data.action) },
+      ]);
+    });
+  }, [dirty, navigation, t]);
 
   const connect = (): Promise<void> =>
     run('mailbox', async () => {

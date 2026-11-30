@@ -12,12 +12,13 @@ import { buildDigest, handleMatterDigest } from '../../src/matters/digest';
 import { defaultsRule } from '../../src/matters/draft';
 import { EmailSendError } from '../../src/matters/email';
 import { handleInboundEmail, handleMatterConfirm, handleMatterDraft, type MatterDeps } from '../../src/matters/handlers';
+import { handleMatterChange } from '../../src/matters/manage';
 import type { InboundEmail } from '../../src/matters/inbound';
 import type { EmailAuth } from '../../src/matters/model';
 import { handleMatterView, runMatterTick } from '../../src/matters/replies';
-import { SUMMARY_RETRY_MS, handleMatterSettings, nextSummaryAt, type PrefsRecord, type PrefsStore } from '../../src/matters/settings';
+import { SUMMARY_RETRY_MS, handleMatterSettings, nextSummaryAt, salvageRecord, type PrefsRecord, type PrefsStore } from '../../src/matters/settings';
 import { inWorkingHours, nextWorkingSlot } from '../../src/matters/schedule';
-import { handleMatterStream } from '../../src/matters/stream';
+import { BRIEFING_CHARS, handleMatterStream } from '../../src/matters/stream';
 import { AnswerExtractor, type StreamHandlers, type StreamLlm, type StreamRequest } from '../../src/matters/streamLlm';
 import type { InboundMarker } from '../../src/matters/store';
 import { receiveIntoMatter } from '../../src/matters/watch';
@@ -237,7 +238,11 @@ describe('the morning digest (code only)', () => {
   it('a follow-up due today is named; an empty day says so', async () => {
     const ctx = setup();
     await active(ctx, { ends_at: '2026-11-30T18:00' });
+    // due on Saturday: it goes out on Monday (working days), so Saturday's digest does not name it
     ctx.clock.now = new Date(NOW.getTime() + 2 * DAY + 3_600_000);
+    expect((await buildDigest('u1', 'en', ZONE, ctx.deps)).sections.followUps).toEqual([]);
+    // Monday 11:00 in Madrid
+    ctx.clock.now = new Date(NOW.getTime() + 4 * DAY + 3_600_000);
     const digest = await buildDigest('u1', 'en', ZONE, ctx.deps);
     expect(digest.sections.followUps).toHaveLength(1);
     expect(digest.sections.followUps[0]!.text).toMatch(/^Follow-up due: /);
@@ -297,6 +302,11 @@ describe('streamed answers and briefings', () => {
     const matterId = await active(ctx);
     ctx.streamLlm.queue.push({ text: 'Briefing text.' });
     await expect(stream(ctx, { kind: 'briefing', matterId })).resolves.toMatchObject({ done: { briefing: { text: 'Briefing text.', matterId } } });
+    // client feedback: short and human, never the system's words
+    const prompt = ctx.streamLlm.requests[0]!.messages.map((m) => m.content).join('\n');
+    expect(prompt).toContain('three or four short sentences (at most 60 words)');
+    expect(prompt).toContain('Talk like a person, not a system');
+    expect(BRIEFING_CHARS).toBe(700);
     const none = setup({ meetings: { listByStartRange: async () => [], get: async () => null } });
     const result = await stream(none, { kind: 'briefing', text: 'Brief me on my 3 pm' });
     expect(result.done).toMatchObject({ briefing: { text: 'I cannot find that meeting in your calendar for the next days.', matterId: null } });
@@ -328,7 +338,7 @@ describe('Add an email to this matter', () => {
       added,
       run: () =>
         handleInboundEmail(
-          inboundPayload({ From: MAILBOX, FromFull: { Email: MAILBOX, Name: 'Ana', MailboxHash: '' }, MessageID: `fwd-${Math.random()}`, TextBody: OUTLOOK, HtmlBody: '', StrippedTextReply: '', ...overrides }),
+          inboundPayload({ From: MAILBOX, FromFull: { Email: MAILBOX, Name: 'Ana', MailboxHash: '' }, MessageID: `fwd-${Math.random()}`, Subject: 'FW: Updated proposal', TextBody: OUTLOOK, HtmlBody: '', StrippedTextReply: '', ...overrides }),
           {
             store: ctx.store,
             now: ctx.deps.now,
@@ -371,6 +381,18 @@ describe('Add an email to this matter', () => {
     });
     expect(ctx.store.eventTypes('u1', matterId)).toContain('email_received');
     expect(JSON.stringify((logger.info as jest.Mock).mock.calls)).not.toContain('carlos@example.com');
+  });
+
+  it('the owner\'s reply from Outlook to the matter address is their own email, not a forward', async () => {
+    const ctx = setup();
+    const matterId = await active(ctx);
+    // Outlook writes the same From/Sent/Subject block above the quote of a reply
+    await forward(ctx, { Subject: 'RE: Proposal' }).run();
+    expect((await ctx.store.getMessage('u1', matterId, ctx.store.lastAddedId!))!.from.email).toBe(MAILBOX);
+    // a Gmail forward without "Fwd:" on the subject is still a forward (its forward line)
+    const gmail = ['---------- Forwarded message ---------', 'From: Carlos Ruiz <carlos@example.com>', 'Subject: Proposal', '', 'The proposal is attached.'].join('\n');
+    await forward(ctx, { Subject: 'Proposal', TextBody: gmail }).run();
+    expect((await ctx.store.getMessage('u1', matterId, ctx.store.lastAddedId!))!.from.email).toBe('carlos@example.com');
   });
 
   it('not the owner\'s mailbox, or not proven by DKIM: stored as the plain email it is', async () => {
@@ -460,5 +482,86 @@ describe('A5 review: follow-ups in the owner\'s hours, settings for the open mat
     ctx.clock.now = new Date(Date.parse(due) + SUMMARY_RETRY_MS + 60_000);
     await runMatterTick(ctx.deps);
     expect(ctx.prefs.records.get('u1')!.summaryNextAt).toBe(nextSummaryAt('08:00', ZONE, ctx.clock.now));
+  });
+});
+
+describe('A5 full check', () => {
+  it('a meeting of a matter that is done stays in the digest and gets its briefing', async () => {
+    const ctx = setup();
+    const matterId = await active(ctx);
+    // the goal was approved two days ago; the meeting is still ahead
+    await ctx.store.updateMatter('u1', matterId, () => ({
+      result: null,
+      patch: { status: 'done', endedAt: new Date(NOW.getTime() - 2 * DAY).toISOString(), booking: { meetingId: 'mtg1', start: '2026-11-14T09:00:00.000Z', end: '2026-11-14T09:30:00.000Z', bookedAt: NOW.toISOString(), by: 'owner' } },
+    }));
+    const digest = await buildDigest('u1', 'en', ZONE, ctx.deps);
+    expect(digest.briefings).toEqual([{ matterId, title: 'Proposal from Carlos', start: '2026-11-14T09:00:00.000Z' }]);
+    expect(digest.sections.meetings).toHaveLength(1);
+  });
+
+  it('a stored settings record with a field missing keeps the fields that still read', () => {
+    const prefs = prefsWith({ signature: 'Sales, Acme Ltd', workDays: [0, 1, 2, 3, 4] });
+    const kept = salvageRecord({ uid: 'u1', prefs, timeZone: 'Asia/Dubai', summaryNextAt: '2026-11-28T04:00:00.000Z', updatedAt: NOW.toISOString() });
+    expect(kept).toEqual({ uid: 'u1', prefs, timeZone: 'Asia/Dubai', consent: null, summaryNextAt: '2026-11-28T04:00:00.000Z', updatedAt: NOW.toISOString() });
+    // a broken prefs field falls back alone; the consent stays
+    const consent = { version: 1, at: NOW.toISOString() };
+    expect(salvageRecord({ uid: 'u1', prefs: { workStart: 9 }, timeZone: ZONE, consent, summaryNextAt: null, updatedAt: NOW.toISOString(), extra: true })).toMatchObject({ prefs: DEFAULT_MATTER_PREFS, consent });
+    expect(salvageRecord({ prefs })).toBeNull();
+  });
+
+  it('settings and consent refuse a time zone that does not exist', async () => {
+    const ctx = setup();
+    await expect(handleMatterSettings(CALLER, { action: 'save', prefs: DEFAULT_MATTER_PREFS, timeZone: 'Foo/Bar' }, ctx.deps)).rejects.toMatchObject({ details: { reason: 'invalid_request' } });
+    await expect(handleMatterSettings(CALLER, { action: 'consent', version: MATTER_CONSENT_VERSION, timeZone: 'Foo/Bar' }, ctx.deps)).rejects.toMatchObject({ details: { reason: 'invalid_request' } });
+  });
+
+  it('a matter changed to a daily summary schedules the summary', async () => {
+    const ctx = setup();
+    const matterId = await active(ctx);
+    expect(ctx.prefs.records.get('u1')!.summaryNextAt).toBeNull();
+    ctx.llm.queue.push(proposal({ copy_owner: 'daily_summary' }));
+    const change = await handleMatterChange(CALLER, { matterId, text: 'Send me a daily summary instead of copies.' }, ctx.deps);
+    await handleMatterChange(CALLER, { matterId, draftHash: change.draftHash! }, ctx.deps);
+    expect(ctx.prefs.records.get('u1')!.summaryNextAt).toBe(nextSummaryAt('08:00', ZONE, NOW));
+  });
+
+  it('a summary that went out is not sent again when writing the next one fails', async () => {
+    const ctx = setup();
+    const matterId = await active(ctx, { copy_owner: 'daily_summary' });
+    const due = ctx.prefs.records.get('u1')!.summaryNextAt!;
+    await ctx.store.updateMatter('u1', matterId, () => ({ result: null, events: [{ type: 'paused', at: new Date(Date.parse(due) - 60_000).toISOString(), messageId: null, detail: '' }] }));
+    const sent = ctx.sender.sent.length;
+    // the claim is written before the send; a failure after it cannot bring the summary back
+    let calls = 0;
+    const setSummaryNext = ctx.prefs.setSummaryNext.bind(ctx.prefs);
+    ctx.prefs.setSummaryNext = async (uid: string, atIso: string | null) => {
+      calls += 1;
+      if (calls > 1) throw new Error('write failed');
+      return setSummaryNext(uid, atIso);
+    };
+    ctx.clock.now = new Date(Date.parse(due) + 60_000);
+    await runMatterTick(ctx.deps);
+    expect(ctx.sender.sent.length).toBe(sent + 1);
+    await runMatterTick(ctx.deps);
+    expect(ctx.sender.sent.length).toBe(sent + 1);
+  });
+
+  it('the daily summary failing does not stop the rest of the tick', async () => {
+    const ctx = setup();
+    ctx.prefs.dueSummaries = async () => {
+      throw new Error('query failed');
+    };
+    await expect(runMatterTick(ctx.deps)).resolves.toMatchObject({ schedules: 0 });
+  });
+
+  it('"brief me" after a question counts its second model call on the daily cap', async () => {
+    const ctx = setup();
+    await active(ctx);
+    const used = () => [...ctx.store.daily.values()].reduce((a, b) => a + b, 0);
+    const before = used();
+    ctx.streamLlm.queue.push({ tool: { intent: 'briefing', ref: 'm1', answer: '' } }, { text: 'Carlos meets you tomorrow.' });
+    const { done } = await stream(ctx, { kind: 'ask', text: 'Brief me on Carlos' });
+    expect(done).toBeTruthy();
+    expect(used()).toBe(before + 2);
   });
 });

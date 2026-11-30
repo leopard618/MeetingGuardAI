@@ -329,7 +329,7 @@ describe('T9.5 sending from the mailbox', () => {
     expect(ctx.sender.sent).toHaveLength(0);
     expect(ctx.microsoft.sent).toHaveLength(1);
     const message = ctx.microsoft.sent[0]!.message as Record<string, unknown>;
-    expect(message.replyTo).toEqual([{ emailAddress: { address: `m-${TOKEN}@${DOMAIN}` } }]);
+    expect(message.replyTo).toEqual([{ emailAddress: { address: `m-${TOKEN}@${DOMAIN}`, name: 'AI assistant for Ana Lopez' } }]);
     expect(message.toRecipients).toEqual([{ emailAddress: { address: 'carlos@example.com' } }]);
     expect((message.body as { content: string }).content).toContain('This email was written by AI');
     expect(ctx.microsoft.sent[0]!.saveToSentItems).toBe(true);

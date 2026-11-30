@@ -204,12 +204,29 @@ function str(value: unknown): string {
  * reply, inbound.ts replyText); an HTML body that hides text is read from its visible text.
  */
 export function parseForward(payload: unknown, outerSubject: string): ParsedForward | null {
+  return parseForwardText(forwardBody(payload), outerSubject);
+}
+
+function forwardBody(payload: unknown): string {
   const root = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
   const html = str(root.HtmlBody);
   const textBody = str(root.TextBody);
   // in HTML a line break in the source is only a space (Outlook writes one after every <br>)
   const text = html && (hasHiddenHtml(html) || !textBody.trim()) ? htmlToText(html.replace(/\s+/g, ' '), { keepQuotes: true }) : textBody;
-  return parseForwardText(text.slice(0, 200_000), outerSubject);
+  return text.slice(0, 200_000);
+}
+
+/** Fwd:, FW:, RV:, ENC: or TR: on the subject (after any Re:). */
+const FORWARD_SUBJECT = /^\s*(?:(?:re|aw)\s*:\s*)*(?:fwd?|rv|enc|tr)\s*:/i;
+/** The line Gmail and Apple Mail write above a forwarded message (never above a reply). */
+const FORWARD_LINE = /^\s*(?:-{2,}\s*(?:forwarded message|mensaje reenviado)\s*-{2,}|begin forwarded message:?|inicio del mensaje reenviado:?)\s*$/im;
+
+/**
+ * A forward, not a reply. Outlook writes the same From/Sent/To/Subject block above the quote of
+ * every reply, so the block alone does not tell; the subject or a forward line does.
+ */
+export function looksForwarded(subject: string, payload: unknown): boolean {
+  return FORWARD_SUBJECT.test(subject) || FORWARD_LINE.test(forwardBody(payload));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -405,6 +422,8 @@ export async function receiveIntoMatter(
   const from = email.from.email.trim().toLowerCase();
   const owners = await deps.mailboxOwners(from);
   if (owners.length !== 1 || owners[0] !== match.uid || email.autoReply) return null;
+  // the owner's own reply to the matter's address is their message, not a forward
+  if (!looksForwarded(email.subject, payload)) return null;
   const now = deps.now();
   const auth = deps.checkSender ? await deps.checkSender({ raw: email.raw, from: email.from.email, spf: email.spf, priority: true, now }) : null;
   if (auth?.verdict !== 'trusted') return null;

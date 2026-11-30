@@ -14,8 +14,8 @@ import { isValidTimeZone } from '../assistant/time';
 import { addDaysToLocalDate, toLocalDateTime, zonedDateTimeToUtcIso } from '../shared/time';
 import { matterError, readable, requireSignedIn, type MatterCaller, type MatterDeps } from './handlers';
 import type { MatterDoc } from './model';
-import { followUpDueAt } from './schedule';
-import { prefsOf } from './settings';
+import { followUpDueAt, inWorkingHours, nextWorkingSlot } from './schedule';
+import { prefsOf, workingHoursOf } from './settings';
 import { DIGEST_TEXT, SUMMARY_TEXT, formatInstant } from './text';
 
 const DAY_MS = 86_400_000;
@@ -78,21 +78,27 @@ export async function buildDigest(uid: string, language: Language, timeZone: str
     needCount += waiting;
   }
 
-  // follow-ups due before the end of the owner's day
+  // follow-ups due before the end of the owner's day, at the time they really go out (the owner's
+  // working hours and days, like processSchedule)
   const followUps: MatterDigestItem[] = [];
+  const hours = workingHoursOf(prefs);
   for (const { id, doc } of running) {
     if (doc.status !== 'active') continue;
     const due = followUpDueAt(doc);
-    if (due === null || due >= endOfDay) continue;
+    if (due === null) continue;
     const zone = doc.mandate?.timeZone ?? timeZone;
-    followUps.push({ matterId: id, title: doc.title, text: DIGEST_TEXT.followUp(formatInstant(new Date(Math.max(due, nowMs)).toISOString(), zone, language), language) });
+    const from = new Date(Math.max(due, nowMs));
+    const goes = inWorkingHours(from, zone, hours) ? from : nextWorkingSlot(from, zone, hours);
+    if (goes.getTime() >= endOfDay) continue;
+    followUps.push({ matterId: id, title: doc.title, text: DIGEST_TEXT.followUp(formatInstant(goes.toISOString(), zone, language), language) });
   }
 
-  // meetings it arranged in the next week
+  // meetings it arranged in the next week: also those of matters that are done (approving "the goal
+  // looks reached" after a booking ends the matter; its meeting still lies ahead)
   const meetings: MatterDigestItem[] = [];
   const briefings: MatterDigestResponse['briefings'] = [];
   const horizon = nowMs + DIGEST_MEETING_DAYS * DAY_MS;
-  const booked = [...running, ...recentlyEnded]
+  const booked = [...running, ...ended.filter(({ doc }) => doc.status === 'done' || (doc.endedAt ?? '') > sinceIso)]
     .filter(({ doc }) => doc.booking && Date.parse(doc.booking.start) > nowMs && Date.parse(doc.booking.start) < horizon)
     .sort((a, b) => a.doc.booking!.start.localeCompare(b.doc.booking!.start));
   for (const { id, doc } of booked) {
