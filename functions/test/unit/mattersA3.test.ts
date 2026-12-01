@@ -625,13 +625,44 @@ describe('matterAsk', () => {
     ctx.llm.queue.push(proposal({ title: 'Invoice from Lucia', contacts: [{ name: 'Lucia Gomez', email: 'lucia@example.com' }] }));
     const second = await handleMatterDraft(CALLER, { text: 'Ask Lucia Gomez (lucia@example.com) for the invoice and set up a meeting, until the end of the month.', source: 'text', language: 'en', timeZone: ZONE }, ctx.deps);
     await handleMatterConfirm(CALLER, { matterId: second.matterId, draftHash: second.draftHash }, ctx.deps);
-    const which = await ask(ctx, 'Any news?', { intent: 'status', matter_ref: null, answer: 'Something' });
+    const which = await ask(ctx, 'Pause it', { intent: 'unclear', matter_ref: null, answer: '' });
     expect(which).toMatchObject({ intent: 'unclear', matterId: null });
     expect(which.answer).toContain('"Proposal from Carlos"');
+    // a status question with no answer and no matter still asks which one
+    await expect(ask(ctx, 'Any news?', { intent: 'status', matter_ref: null, answer: '' })).resolves.toMatchObject({ intent: 'unclear', matterId: null });
     ctx.llm.queue.push(new Error('boom'));
     const fallback = await ask(ctx, 'What about Lucia?', undefined);
     expect(fallback).toMatchObject({ intent: 'status', matterId: second.matterId });
     expect(fallback.answer).toContain('"Invoice from Lucia" is running.');
+  });
+
+  it('answers a question about several or all matters from all their records', async () => {
+    const ctx = await activeMatter();
+    ctx.llm.queue.push(proposal({ title: 'Invoice from Lucia', contacts: [{ name: 'Lucia Gomez', email: 'lucia@example.com' }] }));
+    const second = await handleMatterDraft(CALLER, { text: 'Ask Lucia Gomez (lucia@example.com) for the invoice and set up a meeting, until the end of the month.', source: 'text', language: 'en', timeZone: ZONE }, ctx.deps);
+    await handleMatterConfirm(CALLER, { matterId: second.matterId, draftHash: second.draftHash }, ctx.deps);
+    const answer = await ask(ctx, 'Which of my matters has a meeting booked?', { intent: 'status', matter_ref: null, answer: 'None of your matters has a meeting booked yet.' });
+    expect(answer).toEqual({ intent: 'status', matterId: null, title: null, answer: 'None of your matters has a meeting booked yet.' });
+    const prompt = JSON.stringify(ctx.llm.requests.at(-1)!.messages);
+    // every matter says whether a meeting is booked, so the question can be answered
+    expect(prompt.match(/Meeting: /g)!.length).toBeGreaterThanOrEqual(2);
+    expect(prompt).toContain('several or all matters');
+    expect(prompt).not.toContain('is on the page of matter');
+  });
+
+  it('on a matter page, the words are about that matter (never "which matter do you mean?")', async () => {
+    const ctx = await activeMatter();
+    ctx.llm.queue.push(proposal({ title: 'Invoice from Lucia', contacts: [{ name: 'Lucia Gomez', email: 'lucia@example.com' }] }));
+    const second = await handleMatterDraft(CALLER, { text: 'Ask Lucia Gomez (lucia@example.com) for the invoice and set up a meeting, until the end of the month.', source: 'text', language: 'en', timeZone: ZONE }, ctx.deps);
+    await handleMatterConfirm(CALLER, { matterId: second.matterId, draftHash: second.draftHash }, ctx.deps);
+    const named = await ask(ctx, 'What is the status of this matter?', { intent: 'status', matter_ref: null, answer: 'I asked Lucia for the invoice; no reply yet.' }, { matterId: second.matterId });
+    expect(named).toEqual({ intent: 'status', matterId: second.matterId, title: 'Invoice from Lucia', answer: 'I asked Lucia for the invoice; no reply yet.' });
+    const prompt = JSON.stringify(ctx.llm.requests.at(-1)!.messages);
+    expect(prompt).toMatch(/The user is on the page of matter m\d/);
+    // the model still unsure: answered about the page's matter, by code when it says nothing
+    const unsure = await ask(ctx, 'And now?', { intent: 'unclear', matter_ref: null, answer: '' }, { matterId: second.matterId });
+    expect(unsure).toMatchObject({ intent: 'status', matterId: second.matterId, title: 'Invoice from Lucia' });
+    expect(unsure.answer).toContain('"Invoice from Lucia" is running.');
   });
 
   it('matches matters by contact name or title words in code', () => {
