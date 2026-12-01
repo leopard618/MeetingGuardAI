@@ -78,5 +78,10 @@
     "message": "Your changes are not saved. If you leave now, they are lost.",
     "keepEditing": "Keep editing",
     "discard": "Discard"
+  },
+  "directions": {
+    "button": "Directions",
+    "a11y": "Directions to {{address}}",
+    "openFailed": "The maps app could not be opened."
   }
 }

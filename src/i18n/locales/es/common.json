@@ -78,5 +78,10 @@
     "message": "Tus cambios no están guardados. Si sales ahora, se perderán.",
     "keepEditing": "Seguir editando",
     "discard": "Descartar"
+  },
+  "directions": {
+    "button": "Cómo llegar",
+    "a11y": "Cómo llegar a {{address}}",
+    "openFailed": "No se pudo abrir la app de mapas."
   }
 }

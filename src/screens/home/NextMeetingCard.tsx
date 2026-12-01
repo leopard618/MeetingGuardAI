@@ -22,6 +22,7 @@ import { Card, Icon, MGButton } from '../../components/ui';
 import type { TranslateFn } from '../../core/contracts';
 import type { Meeting, Participant } from '../../core/types';
 import { useT } from '../../i18n';
+import { directionsAddress, useOpenDirections } from '../../services/directions';
 import { componentMetrics, radii, spacing, typography, useAppTheme, withAlpha } from '../../theme';
 import { formatRelative } from '../../utils/format';
 import { DASHBOARD_ART } from './dashboardArt';
@@ -154,6 +155,8 @@ function MeetingBlock({
   const fmt = useFormatters();
   const link = meetingJoinLink(meeting);
   const address = meeting.location?.address?.trim() ?? '';
+  const directionsTo = directionsAddress(meeting.location);
+  const openDirections = useOpenDirections();
   const progress = running ? elapsedFraction(meeting, now) : null;
   // "Mon, Nov 2 · 4:00 - 5:00 PM": the day label and the clock range come from the one range formatter.
   const range = fmt.meetingRange(meeting);
@@ -230,6 +233,20 @@ function MeetingBlock({
             testID={`${testID}-details`}
           >
             {t('home:next.details')}
+          </MGButton>
+        ) : null}
+        {/* 1.7.1: a meeting at a real place (an online one has Join instead). */}
+        {!link && directionsTo ? (
+          <MGButton
+            variant="ghost"
+            size="sm"
+            icon="directions"
+            onPress={() => openDirections(directionsTo)}
+            style={styles.secondary}
+            accessibilityLabel={t('common:directions.a11y', { address: directionsTo })}
+            testID={`${testID}-directions`}
+          >
+            {t('common:directions.button')}
           </MGButton>
         ) : null}
         <MGButton

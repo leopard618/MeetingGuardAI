@@ -78,5 +78,10 @@
     "message": "Vos modifications ne sont pas enregistrées. Si vous quittez maintenant, elles seront perdues.",
     "keepEditing": "Continuer à modifier",
     "discard": "Abandonner"
+  },
+  "directions": {
+    "button": "Itinéraire",
+    "a11y": "Itinéraire vers {{address}}",
+    "openFailed": "Impossible d'ouvrir l'application de cartes."
   }
 }

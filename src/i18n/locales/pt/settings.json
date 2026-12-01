@@ -43,5 +43,12 @@
     "title": "Formato de hora",
     "auto": "Automático",
     "hint": "Usado em todos os horários do app e nos seus alertas, por exemplo {{example}}."
+  },
+  "maps": {
+    "title": "Como chegar",
+    "apple": "Apple Maps",
+    "google": "Google Maps",
+    "waze": "Waze",
+    "hint": "O app de mapas que abre quando você toca em Como chegar em uma reunião com endereço."
   }
 }

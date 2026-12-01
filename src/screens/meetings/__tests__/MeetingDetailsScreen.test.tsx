@@ -1,7 +1,7 @@
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { Alert, Text } from 'react-native';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Alert, Linking, Text } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 
 import type { RootStackParamList } from '../../../core/contracts';
@@ -479,5 +479,29 @@ describe('review commitments (M11)', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('Directions (1.7.1)', () => {
+  it('routes to a real address in the maps app', async () => {
+    const openURL = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+    mockMeeting = meeting({ location: { type: 'physical', address: 'Av. Paulista 1578, São Paulo', virtualUrl: null } });
+    await renderDetails();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('meeting-directions'));
+    });
+    await waitFor(() => expect(openURL).toHaveBeenCalledWith(`https://maps.apple.com/?daddr=${encodeURIComponent('Av. Paulista 1578, São Paulo')}&dirflg=d`));
+  });
+
+  it('has no Directions button for a conference label or a meeting without a place', async () => {
+    mockMeeting = meeting({ location: { type: 'physical', address: 'Microsoft Teams Meeting', virtualUrl: null } });
+    await renderDetails();
+    expect(screen.getByText('Microsoft Teams Meeting')).toBeTruthy();
+    expect(screen.queryByTestId('meeting-directions')).toBeNull();
+
+    screen.unmount();
+    mockMeeting = meeting({ location: null });
+    await renderDetails();
+    expect(screen.queryByTestId('meeting-directions')).toBeNull();
   });
 });

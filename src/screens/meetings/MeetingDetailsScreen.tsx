@@ -35,6 +35,7 @@ import { recurrenceSummary } from '../../services/ai/recurrenceText';
 import { useAuth } from '../../services/auth';
 import { useCalendarStatus } from '../../services/calendar';
 import { meetingRepository, useMeeting, usePreferences } from '../../services/data';
+import { directionsAddress, useOpenDirections } from '../../services/directions';
 import { useZoomStatus, zoomService } from '../../services/zoom';
 import { componentMetrics, spacing, useAppTheme } from '../../theme';
 import { MeetingAttachmentsSection } from '../attachments/MeetingAttachmentsSection';
@@ -131,6 +132,7 @@ function MeetingDetails({
   const fmt = useFormatters();
   const { preferences } = usePreferences();
   const calendar = useCalendarStatus();
+  const openDirections = useOpenDirections();
   const [deleting, setDeleting] = useState(false);
   const when = whenText(meeting, fmt);
   const isDevice = meeting.source === 'device';
@@ -227,6 +229,8 @@ function MeetingDetails({
       { text: t('meetings:details.delete'), style: 'destructive', onPress: () => void remove() },
     ]);
   };
+
+  const directionsTo = directionsAddress(meeting.location);
 
   const openLink = (url: string): void => {
     Linking.openURL(url).catch((caught: unknown) => {
@@ -331,7 +335,23 @@ function MeetingDetails({
         ) : null}
         {meeting.location?.address ? (
           <Row icon="map-marker-outline" label={t('meetings:details.location')}>
-            {meeting.location.address}
+            <View>
+              <Text variant="bodyLarge">{meeting.location.address}</Text>
+              {/* 1.7.1: only for a real place (not a link or a conference label). */}
+              {directionsTo ? (
+                <MGButton
+                  variant="outline"
+                  size="sm"
+                  icon="directions"
+                  style={styles.action}
+                  onPress={() => openDirections(directionsTo)}
+                  accessibilityLabel={t('common:directions.a11y', { address: directionsTo })}
+                  testID="meeting-directions"
+                >
+                  {t('common:directions.button')}
+                </MGButton>
+              ) : null}
+            </View>
           </Row>
         ) : null}
         {meeting.recurrence !== null ? (

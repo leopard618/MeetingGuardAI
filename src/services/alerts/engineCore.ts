@@ -72,6 +72,8 @@ import {
   snoozeActionId,
   snoozeChoices,
 } from './constants';
+// The pure address rule only (the directions barrel also carries the React hook and Linking).
+import { directionsAddress } from '../directions/directions';
 import { createCoalescingRunner } from './coalescer';
 import {
   meetingJoinUrl,
@@ -592,6 +594,7 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
       language: meeting?.language ?? payload?.language ?? toBaseLanguage(i18n.getLanguage()),
       joinUrl: meeting ? meetingJoinUrl(meeting) : null,
       locationText: meeting ? safeLocationText(meeting) : null,
+      directionsTo: meeting ? directionsAddress(meeting.location) : null,
       prefs: presentationPrefs(prefs),
     };
   }

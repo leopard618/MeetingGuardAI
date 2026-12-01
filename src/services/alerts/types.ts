@@ -188,6 +188,8 @@ export interface ActiveAlertView extends ActiveAlert {
   /** Real join URL (conference.url ?? location.virtualUrl); null when none is known. */
   joinUrl: string | null;
   locationText: string | null;
+  /** 1.7.1: the place the Directions button routes to; null for no address, a link or a conference label. */
+  directionsTo: string | null;
   prefs: AlertPresentationPrefs;
 }
 

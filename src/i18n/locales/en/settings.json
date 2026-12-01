@@ -43,5 +43,12 @@
     "title": "Time format",
     "auto": "Auto",
     "hint": "Used for every time in the app and in your alerts, for example {{example}}."
+  },
+  "maps": {
+    "title": "Directions",
+    "apple": "Apple Maps",
+    "google": "Google Maps",
+    "waze": "Waze",
+    "hint": "The maps app that opens when you tap Directions on a meeting with an address."
   }
 }

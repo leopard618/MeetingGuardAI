@@ -23,6 +23,7 @@ import { createLogger } from '../../core/logger';
 import { useLanguage, useT } from '../../i18n';
 import { openDeepLink } from '../../navigation';
 import { openRunningLate } from '../../screens/meetings/RunningLateSheet';
+import { openDirections } from '../../services/directions';
 import {
   LIGHT_AUTO_HIDE_MS,
   LIGHT_DISMISS_AFTER_MS,
@@ -69,6 +70,7 @@ interface AlertActions {
   details(alert: ActiveAlertView): void;
   assistant(alert: ActiveAlertView): void;
   runningLate(alert: ActiveAlertView): void;
+  directions(alert: ActiveAlertView): void;
 }
 
 function useAlertActions(t: TranslateFn): AlertActions {
@@ -108,6 +110,14 @@ function useAlertActions(t: TranslateFn): AlertActions {
         // sheet, a Portal below it, becomes visible. The alert's startAt names the occurrence.
         resolve(alert, 'open');
         openRunningLate({ meetingId: alert.meetingId, startAt: alert.startAt });
+      },
+      directions(alert) {
+        // Like Join: the user is on the way, so the alarm stops and the maps app opens.
+        resolve(alert, 'open');
+        if (!alert.directionsTo) return;
+        void openDirections(alert.directionsTo).then((opened) => {
+          if (!opened) Alert.alert(t('common:directions.openFailed'));
+        });
       },
     };
   }, [t]);
@@ -156,6 +166,7 @@ function ActiveAlerts({ alerts }: { alerts: ActiveAlertView[] }): ReactElement {
           onJoin={medium.joinUrl ? () => actions.join(medium) : null}
           onDetails={() => actions.details(medium)}
           onRunningLate={medium.meeting ? () => actions.runningLate(medium) : null}
+          onDirections={medium.directionsTo ? () => actions.directions(medium) : null}
         />
       ) : null}
       {light && lightDisplay ? (
@@ -182,6 +193,7 @@ function ActiveAlerts({ alerts }: { alerts: ActiveAlertView[] }): ReactElement {
           onJoin={max.joinUrl ? () => actions.join(max) : null}
           onDetails={() => actions.details(max)}
           onRunningLate={max.meeting ? () => actions.runningLate(max) : null}
+          onDirections={max.directionsTo ? () => actions.directions(max) : null}
         />
       ) : null}
     </View>

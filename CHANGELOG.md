@@ -3,6 +3,19 @@
 All notable changes to Meeting Guard AI. Versions follow `version` in `app.config.js`. That value is
 also the OTA runtime version.
 
+## [1.7.1] - Unreleased (app update, branch `dev_dusko`)
+
+### Added
+
+- **Directions** (December 1): a Directions button on the meeting details, on the dashboard's
+  next-meeting card (meetings without a join link) and on the Medium and Maximum alerts. It opens
+  the route preview to the meeting address in Apple Maps, Google Maps or Waze (Settings >
+  Directions, per device; Apple Maps only on iPhone, the default there, Google Maps the default on
+  Android), so the maps app shows the travel time with live traffic. No location permission. It
+  is hidden for a meeting without an address, a virtual meeting, a link, or a conference label
+  such as "Microsoft Teams Meeting" (the calendar import keeps those as addresses). From an
+  alert it stops the alarm, like Join. Texts in en, es, pt, fr and de.
+
 ## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
 
 ### Added

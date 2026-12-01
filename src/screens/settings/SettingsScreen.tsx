@@ -29,6 +29,7 @@ import { createLogger } from '../../core/logger';
 import { useLanguage, useT } from '../../i18n';
 import { useAuth } from '../../services/auth';
 import { usePreferences } from '../../services/data';
+import { isMapsApp, mapsAppOptions, setMapsApp, useMapsApp } from '../../services/directions';
 import { useSummaryStatus } from '../../services/summaries';
 import { getUpdateInfo, shortUpdateLabel } from '../../services/updates';
 import { spacing, useAppTheme } from '../../theme';
@@ -80,6 +81,14 @@ export function SettingsScreen(): ReactElement {
       const error = toAppError(caught);
       log.warn('could not save the time format', error.code);
       Toast.show({ type: 'error', text1: t(errorMessageKey(error.code)) });
+    });
+  };
+
+  const mapsApp = useMapsApp();
+  const chooseMapsApp = (value: string): void => {
+    if (!isMapsApp(value) || value === mapsApp) return;
+    setMapsApp(value).catch((caught: unknown) => {
+      log.warn('could not save the maps app', toAppError(caught).code);
     });
   };
 
@@ -170,6 +179,23 @@ export function SettingsScreen(): ReactElement {
         />
         <Text variant="bodySmall" style={[styles.hint, { color: colors.onSurfaceVariant }]}>
           {t('settings:timeFormat.hint', { example: fmt.time(SAMPLE_TIME, 'UTC') })}
+        </Text>
+      </Card>
+
+      {/* 1.7.1: the maps app of the Directions button (per device: Apple Maps only on iPhone). */}
+      <SectionHeader title={t('settings:maps.title')} />
+      <Card testID="settings-maps">
+        <SegmentedButtons
+          value={mapsApp}
+          onValueChange={chooseMapsApp}
+          buttons={mapsAppOptions().map((app) => ({
+            value: app,
+            label: t(`settings:maps.${app}`),
+            testID: `settings-maps-${app}`,
+          }))}
+        />
+        <Text variant="bodySmall" style={[styles.hint, { color: colors.onSurfaceVariant }]}>
+          {t('settings:maps.hint')}
         </Text>
       </Card>
 

@@ -43,5 +43,12 @@
     "title": "Zeitformat",
     "auto": "Automatisch",
     "hint": "Gilt für alle Uhrzeiten in der App und in Ihren Alarmen, zum Beispiel {{example}}."
+  },
+  "maps": {
+    "title": "Route",
+    "apple": "Apple Maps",
+    "google": "Google Maps",
+    "waze": "Waze",
+    "hint": "Die Karten-App, die sich öffnet, wenn Sie bei einem Meeting mit Adresse auf Route tippen."
   }
 }
