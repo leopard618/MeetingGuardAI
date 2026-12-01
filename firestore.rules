@@ -220,7 +220,7 @@ service cloud.firestore {
                                'allDay', 'date', 'time', 'location', 'conference', 'participants',
                                'source', 'confidence', 'language', 'preparationTips',
                                'customAlertTimes', 'alertIntensity', 'notes', 'status', 'external',
-                               'recurrence', 'recurrenceOverrides', 'seriesId',
+                               'recurrence', 'recurrenceOverrides', 'seriesId', 'travelMinutes',
                                'createdAt', 'updatedAt', 'deletedAt', 'pushPending'])
         && d.keys().hasAll(['userId', 'title', 'startAt', 'durationMinutes', 'timezone', 'source',
                             'status', 'createdAt', 'updatedAt'])
@@ -254,6 +254,8 @@ service cloud.firestore {
         // (buildMeeting / applyMeetingPatch), so this blocks override payloads on one-offs.
         && (d.get('recurrenceOverrides', null) == null || d.get('recurrence', null) != null)
         && (d.get('seriesId', null) == null || isDocId(d.seriesId))
+        // 1.7.1 leave-on-time reminder (minutes of travel; sparse: absent while null).
+        && (d.get('travelMinutes', null) == null || isIntInRange(d.travelMinutes, 0, 240))
         && isUtcIso(d.createdAt)
         && isUtcIso(d.updatedAt)
         && isNullableUtcIso(d.get('deletedAt', null))
@@ -328,7 +330,7 @@ service cloud.firestore {
       return d.keys().hasOnly(['language', 'timezone', 'alertEnabled', 'alertIntensity', 'importedAlertIntensity', 'alertSoundType',
                                'alertVolume', 'vibrationEnabled', 'defaultAlertTimes', 'snoozeMinutes',
                                'followUpEnabled', 'briefingEnabled', 'briefingTime',
-                               'statusNotificationEnabled', 'briefingFullScreen',
+                               'statusNotificationEnabled', 'briefingFullScreen', 'defaultTravelMinutes',
                                'use24HourClock', 'onboardingCompleted',
                                'googleCalendarSyncEnabled', 'deviceCalendarImportIds',
                                'deviceCalendarExportId', 'todoListId', 'todoListName',
@@ -348,6 +350,7 @@ service cloud.firestore {
         && d.get('briefingEnabled', false) is bool
         && d.get('statusNotificationEnabled', false) is bool
         && d.get('briefingFullScreen', false) is bool
+        && (d.get('defaultTravelMinutes', null) == null || isIntInRange(d.defaultTravelMinutes, 0, 240))
         && (d.get('briefingTime', null) == null
             || (d.briefingTime is string && d.briefingTime.matches('([01][0-9]|2[0-3]):[0-5][0-9]')))
         && (d.get('use24HourClock', null) == null || d.use24HourClock is bool)

@@ -36,6 +36,8 @@ export interface StoredAlertData extends AlertNotificationData {
   /** Meeting language (voice readout). */
   language: Language;
   durationMinutes: number;
+  /** 1.7.1: set on the leave-on-time reminder only. */
+  leaveBy?: true;
 }
 
 export type InterruptionLevelName = 'passive' | 'active' | 'timeSensitive';
@@ -190,6 +192,8 @@ export interface ActiveAlertView extends ActiveAlert {
   locationText: string | null;
   /** 1.7.1: the place the Directions button routes to; null for no address, a link or a conference label. */
   directionsTo: string | null;
+  /** 1.7.1: this is the leave-on-time reminder ("Time to leave"). */
+  leaveBy: boolean;
   prefs: AlertPresentationPrefs;
 }
 

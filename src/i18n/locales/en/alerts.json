@@ -41,7 +41,10 @@
     "followUpBody": "Capture notes, decisions and next steps with your AI assistant.",
     "body": "{{time}}",
     "bodyWithLocation": "{{time}} · {{location}}",
-    "untitled": "Meeting"
+    "untitled": "Meeting",
+    "leaveTitle": "Time to leave for {{title}}",
+    "leaveBody": "Starts {{lead}} ({{time}})",
+    "leaveBodyWithLocation": "Starts {{lead}} ({{time}}) · {{location}}"
   },
   "channels": {
     "max": {
@@ -89,12 +92,14 @@
     "headingStarted": "Your meeting has already started",
     "autoSnooze_one": "Auto-snooze in {{count}} second",
     "autoSnooze_other": "Auto-snooze in {{count}} seconds",
-    "a11yCountdown": "Alert will snooze automatically"
+    "a11yCountdown": "Alert will snooze automatically",
+    "headingLeave": "Time to leave"
   },
   "medium": {
     "heading": "Upcoming meeting",
     "pill": "{{title}} · {{when}}",
-    "a11yPill": "Meeting alert minimized. Tap to expand."
+    "a11yPill": "Meeting alert minimized. Tap to expand.",
+    "headingLeave": "Time to leave"
   },
   "light": {
     "heading": "Meeting reminder"
@@ -118,7 +123,8 @@
     "upcoming": "Attention. Your meeting {{title}} starts {{lead}}, at {{time}}.",
     "now": "Attention. Your meeting {{title}} is starting now.",
     "started": "Your meeting {{title}} has already started.",
-    "location": "Location: {{location}}."
+    "location": "Location: {{location}}.",
+    "leave": "Attention. Time to leave for {{title}}. It starts {{lead}}, at {{time}}."
   },
   "errors": {
     "snoozeFailed": "The alert could not be snoozed.",
@@ -173,6 +179,13 @@
       "androidDescription": "Maximum alerts can ring during Do Not Disturb only if you allow it: open the settings of the maximum alerts and turn on \"Override Do Not Disturb\".",
       "iosDescription": "To get alerts during a Focus, add Meeting Guard AI to the Focus's allowed apps in Settings > Focus.",
       "open": "Allow maximum alerts to override Do Not Disturb"
+    },
+    "travel": {
+      "label": "Leave-on-time reminder",
+      "description": "For meetings with an address: one more reminder this long before the start, so you leave on time. Each meeting can have its own travel time.",
+      "off": "Off",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   }
 }

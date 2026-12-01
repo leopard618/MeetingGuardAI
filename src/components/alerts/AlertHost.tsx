@@ -138,6 +138,7 @@ function ActiveAlerts({ alerts }: { alerts: ActiveAlertView[] }): ReactElement {
           durationMinutes: alert.durationMinutes,
           locationText: alert.locationText,
           joinUrl: alert.joinUrl,
+          leaveBy: alert.leaveBy,
           language: alert.language,
         },
         { t, formatTime, uiLanguage: language, use24Hour: alert.prefs.use24HourClock, now },

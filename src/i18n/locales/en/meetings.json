@@ -52,7 +52,9 @@
     "occurrenceModified": "edited",
     "deleteMessageSeries": "This meeting repeats: the whole series and its alerts will be deleted.",
     "deleteMessageSeriesGoogle": "This meeting repeats: the whole series and its alerts will be deleted. If Google Calendar sync is on, the series is also removed from Google Calendar and guests are notified.",
-    "debrief": "Debrief this meeting"
+    "debrief": "Debrief this meeting",
+    "leaveReminder_one": "Reminder to leave: {{count}} minute before",
+    "leaveReminder_other": "Reminder to leave: {{count}} minutes before"
   },
   "form": {
     "title": "Title",
@@ -172,6 +174,15 @@
       "untilOn": "Last day: {{date}}",
       "countLabel": "Number of times (1-730)",
       "seriesNote": "This meeting repeats. Changes saved here apply to the whole series."
+    },
+    "travel": {
+      "label": "Travel time",
+      "hint": "A reminder to leave this long before the start.",
+      "default": "Default ({{value}})",
+      "none": "None",
+      "off": "off",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   },
   "list": {

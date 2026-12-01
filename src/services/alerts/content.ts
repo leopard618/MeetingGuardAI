@@ -60,6 +60,8 @@ const storedAlertDataSchema = z.object({
   title: z.string(),
   language: languageSchema,
   durationMinutes: z.number().int().positive(),
+  /** 1.7.1: the leave-on-time reminder (absent on every other notification and on older ones). */
+  leaveBy: z.literal(true).optional(),
 });
 
 /**
@@ -176,6 +178,8 @@ export interface RenderInput {
   offsetMinutes: number | null;
   fireAt: string;
   intensity: AlertIntensity;
+  /** 1.7.1: the leave-on-time reminder. */
+  leaveBy?: true;
 }
 
 function interruptionLevelFor(kind: NotificationKind, intensity: AlertIntensity): InterruptionLevelName {
@@ -197,6 +201,9 @@ function renderTitle(input: RenderInput, meeting: MeetingSummary, title: string,
     input.kind === 'alert' && input.offsetMinutes !== null
       ? input.offsetMinutes
       : Math.round((startMs - fireMs) / MINUTE_MS);
+  if (input.leaveBy === true && input.kind === 'alert') {
+    return deps.t('alerts:notification.leaveTitle', { title, ...NO_ESCAPE });
+  }
   if (minutesToStart > 0) {
     const lead = leadText(minutesToStart, deps.t);
     return input.kind === 'snooze'
@@ -215,6 +222,13 @@ function renderBody(input: RenderInput, meeting: MeetingSummary, deps: AlertText
     use24Hour: deps.use24Hour,
   });
   const location = cleanText(meeting.locationText ?? '', MAX_LOCATION_CHARS);
+  if (input.leaveBy === true && input.kind === 'alert' && input.offsetMinutes !== null) {
+    // "Starts in 30 minutes, at 10:00. Av. Paulista 1578": the travel time is the lead.
+    const lead = leadText(input.offsetMinutes, deps.t);
+    return location
+      ? deps.t('alerts:notification.leaveBodyWithLocation', { lead, time, location, ...NO_ESCAPE })
+      : deps.t('alerts:notification.leaveBody', { lead, time, ...NO_ESCAPE });
+  }
   return location
     ? deps.t('alerts:notification.bodyWithLocation', { time, location, ...NO_ESCAPE })
     : deps.t('alerts:notification.body', { time, ...NO_ESCAPE });
@@ -276,6 +290,7 @@ export function renderAlertSpec(input: RenderInput, meeting: MeetingSummary, dep
     title,
     language: meeting.language,
     durationMinutes: meeting.durationMinutes,
+    ...(input.leaveBy === true && input.kind === 'alert' ? { leaveBy: true as const } : {}),
   };
 
   return {
@@ -308,6 +323,7 @@ export function renderPlanItem(item: DesiredNotification, meeting: MeetingSummar
       offsetMinutes: item.offsetMinutes,
       fireAt: item.fireAt,
       intensity: item.intensity,
+      ...(item.leaveBy === true ? { leaveBy: true as const } : {}),
     },
     meeting,
     deps,

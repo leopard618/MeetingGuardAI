@@ -15,6 +15,17 @@ also the OTA runtime version.
   is hidden for a meeting without an address, a virtual meeting, a link, or a conference label
   such as "Microsoft Teams Meeting" (the calendar import keeps those as addresses). From an
   alert it stops the alarm, like Join. Texts in en, es, pt, fr and de.
+- **Leave-on-time reminder** (December 1): for a meeting at a real address (the Directions
+  rule), one more alert at start minus the travel time, titled "Time to leave for ..." with the
+  lead, start time and address; the in-app Medium and Maximum alerts and the voice say "Time to
+  leave". The travel time is the meeting's own (meeting form, Alerts section, shown only for a
+  real address: Default, None, 10 to 120 minutes), else the default in Settings > Alerts
+  (Off by default). It is an ordinary alert offset of the existing engine, so it moves with the
+  meeting and goes away when the meeting is cancelled, deleted or loses its address; an alert
+  time equal to the travel time becomes that one reminder. New fields `travelMinutes` on the
+  meeting (stored sparsely: absent while it uses the default) and `defaultTravelMinutes` on the
+  preferences, both 0 to 240, allowed and validated by firestore.rules (deploy the rules from v2
+  BEFORE the 1.7.1 store release; until then a chosen travel time waits in the outbox).
 
 ## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
 

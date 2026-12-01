@@ -101,7 +101,7 @@ export function MediumAlertBanner(props: MediumAlertBannerProps): ReactElement {
       <Animated.View style={[styles.banner, { transform: [{ scale: cardScale }] }]} accessibilityRole="alert">
         <View style={styles.headerRow}>
           <Animated.View style={[styles.dot, { transform: [{ scale: dotScale }], opacity: dotOpacity }]} />
-          <Text style={styles.heading}>{t('alerts:medium.heading')}</Text>
+          <Text style={styles.heading}>{display.leaveBy ? t('alerts:medium.headingLeave') : t('alerts:medium.heading')}</Text>
           <Pressable
             onPress={() => setMinimized(true)}
             style={styles.minimize}

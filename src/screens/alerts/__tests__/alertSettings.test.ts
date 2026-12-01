@@ -5,6 +5,7 @@ import {
   isSettingsDraftValid,
   settingsDraftFromPreferences,
   snoozeChoices,
+  travelChoices,
 } from '../alertSettings';
 
 const prefs = createDefaultPreferences({ language: 'en', timezone: 'UTC' });
@@ -91,5 +92,20 @@ describe('daily briefing settings', () => {
   it('falls back to the default when the stored time is unusable', () => {
     const date = briefingTimeToDate('nonsense', new Date('2026-10-05T22:00:00.000Z'));
     expect([date.getHours(), date.getMinutes()]).toEqual([8, 0]);
+  });
+});
+
+describe('leave-on-time default (1.7.1)', () => {
+  it('patches the default travel time and rejects one out of range', () => {
+    const draft = { ...settingsDraftFromPreferences(prefs), defaultTravelMinutes: 30 };
+    expect(buildAlertSettingsPatch(prefs, draft)).toEqual({ defaultTravelMinutes: 30 });
+    expect(isSettingsDraftValid(draft)).toBe(true);
+    expect(isSettingsDraftValid({ ...draft, defaultTravelMinutes: 241 })).toBe(false);
+    expect(isSettingsDraftValid({ ...draft, defaultTravelMinutes: 12.5 })).toBe(false);
+  });
+
+  it('offers off and the travel options, plus a custom stored value', () => {
+    expect(travelChoices(0)).toEqual([0, 10, 15, 20, 30, 45, 60, 90, 120]);
+    expect(travelChoices(25)).toEqual([0, 10, 15, 20, 25, 30, 45, 60, 90, 120]);
   });
 });

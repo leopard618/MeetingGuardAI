@@ -1064,6 +1064,8 @@ export interface DesiredNotification {
   intensity: AlertIntensity;
   channelId: AndroidChannelId;
   categoryId: string;
+  /** 1.7.1: the leave-on-time reminder (offset = the travel minutes); absent on other alerts. */
+  leaveBy?: true;
 }
 
 export interface AlertPlan {

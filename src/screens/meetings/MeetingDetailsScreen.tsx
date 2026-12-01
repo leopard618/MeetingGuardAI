@@ -35,6 +35,8 @@ import { recurrenceSummary } from '../../services/ai/recurrenceText';
 import { useAuth } from '../../services/auth';
 import { useCalendarStatus } from '../../services/calendar';
 import { meetingRepository, useMeeting, usePreferences } from '../../services/data';
+// The pure planner rule only (the alerts barrel loads the notification engine).
+import { leaveReminderMinutes } from '../../services/alerts/plan';
 import { directionsAddress, useOpenDirections } from '../../services/directions';
 import { useZoomStatus, zoomService } from '../../services/zoom';
 import { componentMetrics, spacing, useAppTheme } from '../../theme';
@@ -231,6 +233,7 @@ function MeetingDetails({
   };
 
   const directionsTo = directionsAddress(meeting.location);
+  const leaveMinutes = leaveReminderMinutes(meeting, preferences);
 
   const openLink = (url: string): void => {
     Linking.openURL(url).catch((caught: unknown) => {
@@ -495,6 +498,11 @@ function MeetingDetails({
           })}
           {meeting.alertIntensity === null ? ` ${t('meetings:details.intensityDefault')}` : ''}
         </Text>
+        {leaveMinutes !== null ? (
+          <Text variant="bodyMedium" style={styles.listItem} testID="meeting-leave-reminder">
+            {t('meetings:details.leaveReminder', { count: leaveMinutes })}
+          </Text>
+        ) : null}
         {!preferences.alertEnabled ? (
           <HelperText type="info" visible style={styles.helper}>
             {t('meetings:details.alertsOff')}

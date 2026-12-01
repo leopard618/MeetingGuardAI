@@ -87,7 +87,7 @@ import {
   summaryFromAlertData,
 } from './content';
 import { diffNotifications, isLegacyNotification, snoozeEntries, toScheduledEntries, type ScheduledEntry } from './diff';
-import { computeAlertPlan, isAlertEligibleMeeting, meetingEndMs, occurrenceEffective } from './plan';
+import { computeAlertPlan, isAlertEligibleMeeting, leaveReminderMinutes, meetingEndMs, occurrenceEffective } from './plan';
 import {
   emptyRegistry,
   hasFired,
@@ -595,6 +595,10 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
       joinUrl: meeting ? meetingJoinUrl(meeting) : null,
       locationText: meeting ? safeLocationText(meeting) : null,
       directionsTo: meeting ? directionsAddress(meeting.location) : null,
+      // The live meeting decides (its travel time may have changed); the payload covers a meeting that is gone.
+      leaveBy:
+        item.kind === 'alert' &&
+        (meeting ? item.offsetMinutes !== null && item.offsetMinutes === leaveReminderMinutes(meeting, prefs) : payload?.leaveBy === true),
       prefs: presentationPrefs(prefs),
     };
   }

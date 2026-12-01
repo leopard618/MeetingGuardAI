@@ -189,6 +189,7 @@ const MEETING: Meeting = {
   preparationTips: [],
   customAlertTimes: null,
   alertIntensity: null,
+  travelMinutes: null,
   notes: null,
   status: 'scheduled',
   external: {

@@ -52,7 +52,9 @@
     "occurrenceModified": "editada",
     "deleteMessageSeries": "Esta reunião se repete: a série inteira e seus alertas serão excluídos.",
     "deleteMessageSeriesGoogle": "Esta reunião se repete: a série inteira e seus alertas serão excluídos. Se a sincronização com o Google Calendar estiver ativa, a série também será removida do Google Calendar e os convidados serão notificados.",
-    "debrief": "Recapitular esta reunião"
+    "debrief": "Recapitular esta reunião",
+    "leaveReminder_one": "Lembrete para sair: {{count}} minuto antes",
+    "leaveReminder_other": "Lembrete para sair: {{count}} minutos antes"
   },
   "form": {
     "title": "Título",
@@ -172,6 +174,15 @@
       "untilOn": "Último dia: {{date}}",
       "countLabel": "Número de vezes (1-730)",
       "seriesNote": "Esta reunião se repete. As alterações salvas aqui valem para a série inteira."
+    },
+    "travel": {
+      "label": "Tempo de deslocamento",
+      "hint": "Um lembrete para sair com esta antecedência.",
+      "default": "Padrão ({{value}})",
+      "none": "Nenhum",
+      "off": "desativado",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   },
   "list": {

@@ -32,7 +32,7 @@ import {
 import { Section } from '../shared/Section';
 import type { AlertPermissionState, AlertSample } from './alertHooks';
 import { useFullScreenAlarmStatus, useOpenSystemSettings } from './alertHooks';
-import { briefingTimeToDate, snoozeChoices, type AlertSettingsDraft } from './alertSettings';
+import { briefingTimeToDate, snoozeChoices, travelChoices, type AlertSettingsDraft } from './alertSettings';
 
 export interface AlertPreferencesFormProps<D extends AlertDraft> {
   draft: D;
@@ -213,6 +213,32 @@ export function AlertExtraSettings({
             label: t('alerts:settings.snooze.minutes', { count: minutes }),
           }))}
         />
+      </Section>
+
+      {/* 1.7.1: the leave-on-time reminder (meetings at a real address only). */}
+      <Section title={t('alerts:settings.travel.label')}>
+        <Text variant="bodyMedium" style={{ color: colors.onSurfaceVariant }}>
+          {t('alerts:settings.travel.description')}
+        </Text>
+        <View style={styles.chips}>
+          {travelChoices(draft.defaultTravelMinutes).map((minutes) => {
+            const selected = draft.defaultTravelMinutes === minutes;
+            return (
+              <Chip
+                key={minutes}
+                selected={selected}
+                showSelectedCheck
+                mode={selected ? 'flat' : 'outlined'}
+                style={styles.chip}
+                onPress={() => onChange({ defaultTravelMinutes: minutes })}
+                accessibilityState={{ selected }}
+                testID={`alerts-travel-${minutes}`}
+              >
+                {minutes === 0 ? t('alerts:settings.travel.off') : t('alerts:settings.travel.minutes', { count: minutes })}
+              </Chip>
+            );
+          })}
+        </View>
       </Section>
 
       <Section title={t('alerts:settings.followUp.label')}>

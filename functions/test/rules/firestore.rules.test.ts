@@ -191,6 +191,16 @@ describe('meetings', () => {
     await assertFails(setDoc(doc(alice(), 'users/alice/meetings/m1'), meeting(overrides)));
   });
 
+  it('accepts a 1.7.1 travel time from 0 to 240 minutes and rejects anything else', async () => {
+    await assertSucceeds(setDoc(doc(alice(), 'users/alice/meetings/m1'), meeting({ travelMinutes: 30 })));
+    await assertSucceeds(setDoc(doc(alice(), 'users/alice/meetings/m2'), meeting({ travelMinutes: 0 })));
+    await assertSucceeds(updateDoc(doc(alice(), 'users/alice/meetings/m1'), { travelMinutes: 240, updatedAt: ISO }));
+    await assertFails(setDoc(doc(alice(), 'users/alice/meetings/m3'), meeting({ travelMinutes: 241 })));
+    await assertFails(setDoc(doc(alice(), 'users/alice/meetings/m3'), meeting({ travelMinutes: -5 })));
+    await assertFails(setDoc(doc(alice(), 'users/alice/meetings/m3'), meeting({ travelMinutes: 12.5 })));
+    await assertFails(setDoc(doc(alice(), 'users/alice/meetings/m3'), meeting({ travelMinutes: '30' })));
+  });
+
   it('accepts the website push flag (section 32) on create and on update', async () => {
     await assertSucceeds(setDoc(doc(alice(), 'users/alice/meetings/m1'), meeting({ pushPending: true })));
     await assertSucceeds(updateDoc(doc(alice(), 'users/alice/meetings/m1'), { pushPending: false, updatedAt: ISO }));
@@ -424,6 +434,13 @@ describe('preferences', () => {
       await assertSucceeds(setDoc(doc(alice(), 'users/alice/settings/preferences'), preferences({ language })));
     }
     await assertFails(setDoc(doc(alice(), 'users/alice/settings/preferences'), preferences({ language: 'it' })));
+  });
+
+  it('accepts the 1.7.1 default travel time from 0 to 240 minutes only', async () => {
+    await assertSucceeds(setDoc(doc(alice(), 'users/alice/settings/preferences'), preferences({ defaultTravelMinutes: 45 })));
+    await assertSucceeds(setDoc(doc(alice(), 'users/alice/settings/preferences'), { defaultTravelMinutes: 0, updatedAt: ISO }, { merge: true }));
+    await assertFails(setDoc(doc(alice(), 'users/alice/settings/preferences'), preferences({ defaultTravelMinutes: 300 })));
+    await assertFails(setDoc(doc(alice(), 'users/alice/settings/preferences'), preferences({ defaultTravelMinutes: 'soon' })));
   });
 
   it('only allows the preferences document', async () => {

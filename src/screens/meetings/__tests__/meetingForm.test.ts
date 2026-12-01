@@ -584,3 +584,19 @@ describe('invitation hint under the participants', () => {
     expect(invitesHintKey(false, OUTLOOK_ON, 'google')).toBe('invitesNeedCalendar');
   });
 });
+
+describe('travel time (1.7.1)', () => {
+  it('keeps the default (null) unless chosen, and saves only a change', () => {
+    const stored = meeting({ location: { type: 'physical', address: 'Calle Mayor 5, Madrid', virtualUrl: null } });
+    const seeded = draftFromMeeting(stored, { fallbackTimeZone: 'UTC' });
+    expect(seeded.travelMinutes).toBeNull();
+    expect(draftToPatch(stored, seeded, seeded)).toEqual({});
+    expect(draftToPatch(stored, { ...seeded, travelMinutes: 30 }, seeded)).toEqual({ travelMinutes: 30 });
+    expect(draftToPatch({ ...stored, travelMinutes: 30 }, { ...seeded, travelMinutes: null }, seeded)).toEqual({ travelMinutes: null });
+  });
+
+  it('sends a chosen travel time on create and leaves it out otherwise', () => {
+    expect('travelMinutes' in draftToCreateInput(draft())).toBe(false);
+    expect(draftToCreateInput(draft({ travelMinutes: 0 })).travelMinutes).toBe(0);
+  });
+});

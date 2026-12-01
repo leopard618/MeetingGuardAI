@@ -91,8 +91,9 @@ export function MaxAlertModal(props: MaxAlertModalProps): ReactElement {
     }
   }, [remaining, defaultSnooze, onSnoozeLatest]);
 
-  const heading =
-    display.phase === 'upcoming'
+  const heading = display.leaveBy
+    ? t('alerts:max.headingLeave')
+    : display.phase === 'upcoming'
       ? t('alerts:max.heading')
       : display.phase === 'now'
         ? t('alerts:max.headingNow')

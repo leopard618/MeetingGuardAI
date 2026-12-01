@@ -117,6 +117,13 @@ export const DEFAULT_ALERT_TIMES: readonly number[] = [15, 5, 0];
 export const DEFAULT_SNOOZE_MINUTES = 5;
 /** When the daily briefing fires once the user turns it on (device-local wall clock). */
 export const DEFAULT_BRIEFING_TIME = '08:00';
+/**
+ * 1.7.1 leave-on-time reminder: minutes of travel before a meeting at a real place (an address the
+ * Directions button can route to). The reminder fires that long before the start; 0 = none.
+ */
+export const MAX_TRAVEL_MINUTES = 240;
+export const TRAVEL_MINUTE_OPTIONS: readonly number[] = [0, 10, 15, 20, 30, 45, 60, 90, 120];
+export const travelMinutesSchema = z.number().int().min(0).max(MAX_TRAVEL_MINUTES);
 
 // ---------------------------------------------------------------------------------------------
 // Primitive schemas
@@ -223,7 +230,7 @@ export const EMPTY_EXTERNAL_REFS: Readonly<ExternalRefs> = Object.freeze({
  * rules until the updated rules (which allow the keys) are deployed, and unchanged meetings keep
  * their exact stored shape. `parseMeetingDoc` fills nulls back in.
  */
-export const SPARSE_MEETING_KEYS = ['recurrence', 'recurrenceOverrides', 'seriesId'] as const;
+export const SPARSE_MEETING_KEYS = ['recurrence', 'recurrenceOverrides', 'seriesId', 'travelMinutes'] as const;
 export const SPARSE_EXTERNAL_KEYS = [
   'outlookEventId',
   'outlookCalendarId',
@@ -261,6 +268,11 @@ export interface Meeting {
   customAlertTimes: number[] | null;
   /** Per-meeting override of Preferences.alertIntensity. */
   alertIntensity: AlertIntensity | null;
+  /**
+   * 1.7.1: travel minutes for the leave-on-time reminder; null = Preferences.defaultTravelMinutes,
+   * 0 = no reminder for this meeting. Only meetings with a real address get one.
+   */
+  travelMinutes: number | null;
   notes: string | null;
   /** `cancelled` = still visible, marked cancelled, no alerts. */
   status: MeetingStatus;
@@ -300,6 +312,7 @@ export const meetingSchema = z.object({
   preparationTips: z.array(z.string().min(1).max(300)).max(20),
   customAlertTimes: alertTimesSchema.nullable(),
   alertIntensity: alertIntensitySchema.nullable(),
+  travelMinutes: travelMinutesSchema.nullable(),
   notes: z.string().max(10_000).nullable(),
   status: meetingStatusSchema,
   external: externalRefsSchema,
@@ -345,6 +358,7 @@ export interface MeetingCreateInput {
   preparationTips?: string[];
   customAlertTimes?: number[] | null;
   alertIntensity?: AlertIntensity | null;
+  travelMinutes?: number | null;
   notes?: string | null;
   status?: MeetingStatus;
   external?: Partial<ExternalRefs>;
@@ -372,6 +386,7 @@ export const meetingCreateInputSchema = z.object({
   preparationTips: z.array(z.string().max(300)).max(20).optional(),
   customAlertTimes: alertTimesSchema.nullable().optional(),
   alertIntensity: alertIntensitySchema.nullable().optional(),
+  travelMinutes: travelMinutesSchema.nullable().optional(),
   notes: z.string().max(10_000).nullable().optional(),
   status: meetingStatusSchema.optional(),
   external: externalRefsSchema.partial().optional(),
@@ -464,6 +479,7 @@ export function buildMeeting(input: MeetingCreateInput, ctx: MeetingBuildContext
     preparationTips: normalizeTips(value.preparationTips),
     customAlertTimes: value.customAlertTimes ? normalizeAlertTimes(value.customAlertTimes) : null,
     alertIntensity: value.alertIntensity ?? null,
+    travelMinutes: value.travelMinutes ?? null,
     notes: value.notes ?? null,
     status: value.status ?? 'scheduled',
     external: { ...EMPTY_EXTERNAL_REFS, ...(value.external ?? {}) },
@@ -513,6 +529,7 @@ export function applyMeetingPatch(meeting: Meeting, patch: MeetingPatch, now: Da
           : normalizeAlertTimes(value.customAlertTimes)
         : meeting.customAlertTimes,
     alertIntensity: value.alertIntensity !== undefined ? value.alertIntensity : meeting.alertIntensity,
+    travelMinutes: value.travelMinutes !== undefined ? value.travelMinutes : meeting.travelMinutes,
     notes: value.notes !== undefined ? value.notes : meeting.notes,
     status: value.status ?? meeting.status,
     external: { ...meeting.external, ...(value.external ?? {}) },
@@ -554,6 +571,7 @@ export function scrubMeetingContent(meeting: Meeting): Meeting {
     preparationTips: [],
     customAlertTimes: null,
     alertIntensity: null,
+    travelMinutes: null,
     notes: null,
     confidence: null,
     // The rule itself is not needed for sync (deletes go by event id) and overrides may carry
@@ -579,6 +597,7 @@ function deepEqualShallowMeeting(a: Meeting, b: Meeting): boolean {
     a.preparationTips.length === b.preparationTips.length &&
     a.customAlertTimes === b.customAlertTimes &&
     a.alertIntensity === b.alertIntensity &&
+    a.travelMinutes === b.travelMinutes &&
     a.notes === b.notes &&
     a.confidence === b.confidence &&
     a.recurrence === b.recurrence &&
@@ -626,6 +645,7 @@ const meetingDocReadSchema = meetingSchema.omit({ id: true, date: true, time: tr
   preparationTips: z.array(z.string().min(1).max(300)).max(20).default([]),
   customAlertTimes: alertTimesSchema.nullable().default(null),
   alertIntensity: alertIntensitySchema.nullable().default(null),
+  travelMinutes: travelMinutesSchema.nullable().default(null),
   notes: z.string().max(10_000).nullable().default(null),
   status: meetingStatusSchema.default('scheduled'),
   external: externalRefsSchema
@@ -707,6 +727,11 @@ export interface Preferences {
    * or without the full-screen permission, always get the notification. Off until the user asks.
    */
   briefingFullScreen: boolean;
+  /**
+   * 1.7.1: travel minutes of the leave-on-time reminder for meetings at a real address that have
+   * no travel time of their own (Meeting.travelMinutes); 0 = off (the default).
+   */
+  defaultTravelMinutes: number;
   /** null = locale default (expo-localization uses24hourClock). */
   use24HourClock: boolean | null;
   onboardingCompleted: boolean;
@@ -743,6 +768,7 @@ export const preferencesSchema = z.object({
   briefingTime: localTimeSchema,
   statusNotificationEnabled: z.boolean(),
   briefingFullScreen: z.boolean(),
+  defaultTravelMinutes: travelMinutesSchema,
   use24HourClock: z.boolean().nullable(),
   onboardingCompleted: z.boolean(),
   googleCalendarSyncEnabled: z.boolean(),
@@ -775,6 +801,7 @@ export const DEFAULT_PREFERENCES: Readonly<Preferences> = Object.freeze({
   briefingTime: DEFAULT_BRIEFING_TIME,
   statusNotificationEnabled: false,
   briefingFullScreen: false,
+  defaultTravelMinutes: 0,
   use24HourClock: null,
   onboardingCompleted: false,
   googleCalendarSyncEnabled: false,

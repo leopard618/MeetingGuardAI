@@ -18,6 +18,11 @@
  *   4-part ids ("mg:{id}:{localDateKey}:{offset}" / ":followup") and `localDateKey` set; cancelled
  *   occurrences get nothing; modified ones alert at their EFFECTIVE time. A series that continues
  *   past the horizon marks the plan truncated exactly like a one-off beyond the horizon.
+ * - Leave-on-time (1.7.1): a meeting at a real address (directionsAddress) with travel minutes
+ *   (meeting.travelMinutes ?? prefs.defaultTravelMinutes, > 0) gets one more alert at start minus
+ *   the travel time, marked `leaveBy`. It is an ordinary alert offset, so a moved, cancelled or
+ *   deleted meeting drops it exactly like its other alerts; an alert time equal to the travel
+ *   time becomes that one reminder.
  * - Items are returned sorted by fireAt (ties: alerts before follow-ups, then identifier).
  * All arithmetic is on UTC instants, so offsets are exact across DST changes (occurrence starts
  * come from the meeting's wall clock via expandOccurrences, which is DST-safe by construction).
@@ -39,6 +44,8 @@ import {
 import { expandOccurrences, recurrenceEndsAt, type MeetingOccurrence } from '../../core/recurrence';
 import { zonedDateTimeToUtcIso } from '../../core/time';
 import { effectiveAlertIntensity, type Meeting, type Preferences } from '../../core/types';
+// The pure address rule only (no React Native in the planner).
+import { directionsAddress } from '../directions/directions';
 
 const MINUTE_MS = 60_000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
@@ -72,10 +79,24 @@ export function isAlertEligibleMeeting(meeting: Meeting): boolean {
   );
 }
 
-/** Deduped, valid (integer >= 0) offsets, largest first. */
+/**
+ * 1.7.1: the travel minutes of the meeting's leave-on-time reminder, or null when it gets none
+ * (no real address, or no travel time: the meeting's own, else the user's default).
+ */
+export function leaveReminderMinutes(
+  meeting: Pick<Meeting, 'location' | 'travelMinutes'>,
+  preferences: Pick<Preferences, 'defaultTravelMinutes'>,
+): number | null {
+  if (directionsAddress(meeting.location) === null) return null;
+  const minutes = meeting.travelMinutes ?? preferences.defaultTravelMinutes;
+  return Number.isInteger(minutes) && minutes > 0 ? minutes : null;
+}
+
+/** Deduped, valid (integer >= 0) offsets, largest first, the leave-on-time offset included. */
 export function effectiveAlertOffsets(meeting: Meeting, preferences: Preferences): number[] {
   const source = meeting.customAlertTimes ?? preferences.defaultAlertTimes;
-  const valid = source.filter((value) => Number.isInteger(value) && value >= 0);
+  const leave = leaveReminderMinutes(meeting, preferences);
+  const valid = [...source, ...(leave !== null ? [leave] : [])].filter((value) => Number.isInteger(value) && value >= 0);
   return [...new Set(valid)].sort((a, b) => b - a);
 }
 
@@ -132,6 +153,7 @@ export function computeAlertPlan(
 
     const intensity = effectiveAlertIntensity(meeting, preferences);
     const offsets = effectiveAlertOffsets(meeting, preferences);
+    const leaveOffset = leaveReminderMinutes(meeting, preferences);
 
     const pushAlert = (identifier: string, offset: number, fireMs: number, localDateKey?: string): void => {
       if (fireMs <= nowMs) return;
@@ -150,6 +172,7 @@ export function computeAlertPlan(
         intensity,
         channelId: channelForIntensity(intensity, vibration),
         categoryId: NOTIFICATION_CATEGORIES.alert,
+        ...(offset === leaveOffset ? { leaveBy: true as const } : {}),
       });
     };
     const pushFollowUp = (identifier: string, endMs: number, localDateKey?: string): void => {
