@@ -626,10 +626,13 @@ export async function formatMeetingForShare(
   meetingId: string,
   language: AppLanguage,
   deps: ExecutorDeps,
+  /** 1.7.1: the reader's zone (See my day): date and time in it, no zone label. */
+  viewerZone?: string,
 ): Promise<string | null> {
   const stored = parseStoredMeeting(await deps.store.getMeeting(uid, meetingId));
   if (stored === null || stored.deletedAt !== null) return null;
-  const timezone = usableZone(stored.timezone, 'UTC');
+  const inViewerZone = viewerZone !== undefined && isValidTimeZone(viewerZone);
+  const timezone = inViewerZone ? viewerZone : usableZone(stored.timezone, 'UTC');
   const start = new Date(Date.parse(stored.startAt));
   if (Number.isNaN(start.getTime())) return null;
   const summary: BotMeetingSummaryInput = {
@@ -639,6 +642,7 @@ export async function formatMeetingForShare(
     timezone,
     durationMinutes: Math.max(1, Math.round(stored.durationMinutes)),
     place: stored.conference?.url ?? stored.location?.address ?? stored.location?.virtualUrl ?? null,
+    ...(inViewerZone ? { showZone: false } : {}),
   };
   return formatMeetingSummary(language, summary);
 }

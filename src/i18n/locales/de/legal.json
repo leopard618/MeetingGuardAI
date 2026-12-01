@@ -200,7 +200,7 @@
           "Wir bewahren Ihre Informationen auf, solange Ihr Konto besteht."
         ],
         "items": [
-          "Sie können Ihr Konto jederzeit in der App löschen: Einstellungen → Konto → Konto löschen. Dadurch werden Ihr Konto, Ihre Besprechungen, Aufgaben, Notizen, Präferenzen, Besprechungsprotokolle und Ihre private Adresse für Protokolle, die Verbindung mit Fathom, die Nutzungsdaten des Assistenten, der Abonnementstatus, die WhatsApp-Verknüpfung und der Microsoft-Anmeldedatensatz dauerhaft von unseren Servern gelöscht, Sie werden abgemeldet und der Zugriff der App auf Ihr Google-Konto oder Apple-Konto wird entfernt. Das Löschen Ihres Kontos kündigt kein im App Store oder bei Google Play gekauftes Abonnement: Kündigen Sie es dort.",
+          "Sie können Ihr Konto jederzeit in der App löschen: Einstellungen > Konto > Konto löschen. Dadurch werden Ihr Konto, Ihre Besprechungen, Aufgaben, Notizen, Präferenzen, Besprechungsprotokolle und Ihre private Adresse für Protokolle, die Verbindung mit Fathom, die Nutzungsdaten des Assistenten, der Abonnementstatus, die WhatsApp-Verknüpfung und der Microsoft-Anmeldedatensatz dauerhaft von unseren Servern gelöscht, Sie werden abgemeldet und der Zugriff der App auf Ihr Google-Konto oder Apple-Konto wird entfernt. Das Löschen Ihres Kontos kündigt kein im App Store oder bei Google Play gekauftes Abonnement: Kündigen Sie es dort.",
           "Wenn Sie sich nicht mehr anmelden können, schreiben Sie von der E-Mail-Adresse Ihres Kontos an {{email}} und bitten Sie uns, es zu löschen.",
           "Wenn Sie eine Besprechung löschen, wird ein minimaler Datensatz ohne ihren Inhalt (Kennungen und Uhrzeit) bis zu 60 Tage lang aufbewahrt, damit die Löschung Ihre anderen Geräte und Kalender erreicht; danach löscht unser Server ihn automatisch.",
           "Termine, die die App zu Google Calendar, Outlook oder dem Kalender Ihres Telefons hinzugefügt hat, und Aufgaben, die sie zu Google Tasks oder Microsoft To Do hinzugefügt hat, bleiben dort, bis Sie sie löschen.",
@@ -338,7 +338,7 @@
       "termination": {
         "title": "Beendigung Ihrer Nutzung der App",
         "body": [
-          "Sie können die Nutzung der App jederzeit beenden und Ihr Konto löschen, unter Einstellungen → Konto → Konto löschen. Wir können Konten sperren oder schließen, die schwerwiegend oder wiederholt gegen diese Bedingungen verstoßen, oder wenn das Gesetz es verlangt. Wenn möglich, informieren wir Sie vorher und erklären den Grund."
+          "Sie können die Nutzung der App jederzeit beenden und Ihr Konto löschen, unter Einstellungen > Konto > Konto löschen. Wir können Konten sperren oder schließen, die schwerwiegend oder wiederholt gegen diese Bedingungen verstoßen, oder wenn das Gesetz es verlangt. Wenn möglich, informieren wir Sie vorher und erklären den Grund."
         ]
       },
       "disclaimers": {

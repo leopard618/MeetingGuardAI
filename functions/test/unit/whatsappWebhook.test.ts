@@ -615,7 +615,7 @@ describe('proposals and confirmation', () => {
     // Second (differently-id'd) tap: the claim already cleared the proposal.
     await processInboundMessage(textMessage({ type: 'interactive', text: null, buttonReplyId: `${CONFIRM_BUTTON_PREFIX}nonce1` }), deps);
     expect(meetings.docs.size).toBe(1);
-    expect(sender.sent.at(-1)?.body).toBe(BOT_STRINGS.en.actionsExpired);
+    expect(sender.sent.at(-1)?.body).toBe(BOT_STRINGS.en.actionsClosed);
   });
 
   it('accepts the text fallback: "1"/"si" confirms, "2"/"no" cancels (accent-normalized)', async () => {
@@ -656,7 +656,7 @@ describe('proposals and confirmation', () => {
     await processInboundMessage(textMessage({ type: 'interactive', text: null, buttonReplyId: `${CONFIRM_BUTTON_PREFIX}other` }), deps);
     expect(meetings.docs.size).toBe(0);
     expect(store.sessions.get(PHONE)?.pendingActions).toHaveLength(1); // the real proposal stays claimable
-    expect(sender.sent.at(-1)?.body).toBe(BOT_STRINGS.en.actionsExpired);
+    expect(sender.sent.at(-1)?.body).toBe(BOT_STRINGS.en.actionsClosed);
   });
 
   it('share and list actions answer immediately with formatted text, never a confirm prompt', async () => {

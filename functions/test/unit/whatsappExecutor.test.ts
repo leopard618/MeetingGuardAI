@@ -307,7 +307,10 @@ describe('share/list formatting', () => {
     store.docs.set('u1/m1', storedMeeting({ conference: { provider: 'zoom', url: 'https://zoom.us/j/1', password: null } }));
     const block = await formatMeetingForShare('u1', 'm1', 'en', { store, now: () => NOW });
     expect(block).toContain('*Weekly sync*');
-    expect(block).toContain('2026-10-06 16:00 (Europe/Madrid)'); // local time in the meeting zone
+    expect(block).toContain('Tue, Oct 6, 16:00 (Madrid)'); // local time in the meeting zone
+    // 1.7.1 See my day: in the reader's own zone, without a zone label.
+    const mine = await formatMeetingForShare('u1', 'm1', 'en', { store, now: () => NOW }, 'America/Costa_Rica');
+    expect(mine).toContain('When: Tue, Oct 6, 8:00\n');
     expect(block).toContain('https://zoom.us/j/1');
   });
 

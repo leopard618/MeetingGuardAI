@@ -200,7 +200,7 @@
           "Nous conservons vos informations tant que votre compte existe."
         ],
         "items": [
-          "Vous pouvez supprimer votre compte à tout moment dans l'application : Paramètres → Compte → Supprimer le compte. Cela supprime définitivement de nos serveurs votre compte, vos réunions, tâches, notes, préférences, comptes rendus de réunion et votre adresse privée de comptes rendus, votre connexion Fathom, vos enregistrements d'utilisation de l'assistant, l'état de votre abonnement, votre association WhatsApp et votre enregistrement de connexion Microsoft, vous déconnecte et retire l'accès de l'application à votre compte Google ou à votre compte Apple. La suppression de votre compte ne résilie pas un abonnement acheté dans l'App Store ou Google Play : résiliez-le à cet endroit.",
+          "Vous pouvez supprimer votre compte à tout moment dans l'application : Paramètres > Compte > Supprimer le compte. Cela supprime définitivement de nos serveurs votre compte, vos réunions, tâches, notes, préférences, comptes rendus de réunion et votre adresse privée de comptes rendus, votre connexion Fathom, vos enregistrements d'utilisation de l'assistant, l'état de votre abonnement, votre association WhatsApp et votre enregistrement de connexion Microsoft, vous déconnecte et retire l'accès de l'application à votre compte Google ou à votre compte Apple. La suppression de votre compte ne résilie pas un abonnement acheté dans l'App Store ou Google Play : résiliez-le à cet endroit.",
           "Si vous ne pouvez plus vous connecter, écrivez à {{email}} depuis l'adresse e-mail de votre compte et demandez-nous de le supprimer.",
           "Lorsque vous supprimez une réunion, un enregistrement minimal sans son contenu (identifiants et heure) est conservé jusqu'à 60 jours afin que la suppression atteigne vos autres appareils et calendriers ; ensuite, notre serveur l'efface automatiquement.",
           "Les événements que l'application a ajoutés à Google Calendar, à Outlook ou au calendrier de votre téléphone, et les tâches qu'elle a ajoutées à Google Tasks ou à Microsoft To Do, y restent jusqu'à ce que vous les supprimiez.",
@@ -338,7 +338,7 @@
       "termination": {
         "title": "Fin de votre utilisation de l'application",
         "body": [
-          "Vous pouvez cesser d'utiliser l'application et supprimer votre compte à tout moment dans Paramètres → Compte → Supprimer le compte. Nous pouvons suspendre ou fermer les comptes qui enfreignent ces conditions de manière grave ou répétée, ou lorsque la loi l'exige. Lorsque c'est possible, nous vous préviendrons d'abord et vous en expliquerons la raison."
+          "Vous pouvez cesser d'utiliser l'application et supprimer votre compte à tout moment dans Paramètres > Compte > Supprimer le compte. Nous pouvons suspendre ou fermer les comptes qui enfreignent ces conditions de manière grave ou répétée, ou lorsque la loi l'exige. Lorsque c'est possible, nous vous préviendrons d'abord et vous en expliquerons la raison."
         ]
       },
       "disclaimers": {

@@ -200,7 +200,7 @@
           "Guardamos tu información mientras tu cuenta exista."
         ],
         "items": [
-          "Puedes eliminar tu cuenta en cualquier momento desde la app: Ajustes → Cuenta → Eliminar cuenta. Así se borran para siempre de nuestros servidores tu cuenta, reuniones, tareas, notas, preferencias, minutas de reuniones y dirección privada de minutas, conexión con Fathom, registros de uso del asistente, estado de suscripción, vínculo de WhatsApp y registro de inicio de sesión con Microsoft, se cierra tu sesión y se retira el acceso de la app a tu cuenta de Google o a tu cuenta de Apple. Eliminar tu cuenta no cancela una suscripción comprada en App Store o Google Play: cancélala allí.",
+          "Puedes eliminar tu cuenta en cualquier momento desde la app: Ajustes > Cuenta > Eliminar cuenta. Así se borran para siempre de nuestros servidores tu cuenta, reuniones, tareas, notas, preferencias, minutas de reuniones y dirección privada de minutas, conexión con Fathom, registros de uso del asistente, estado de suscripción, vínculo de WhatsApp y registro de inicio de sesión con Microsoft, se cierra tu sesión y se retira el acceso de la app a tu cuenta de Google o a tu cuenta de Apple. Eliminar tu cuenta no cancela una suscripción comprada en App Store o Google Play: cancélala allí.",
           "Si ya no puedes iniciar sesión, escribe a {{email}} desde el correo de tu cuenta y pídenos que la eliminemos.",
           "Cuando borras una reunión, se conserva hasta 60 días un registro mínimo sin su contenido (identificadores y hora) para que el borrado llegue a tus otros dispositivos y calendarios; después nuestro servidor lo elimina automáticamente.",
           "Los eventos que la app añadió a Google Calendar, a Outlook o al calendario de tu teléfono, y las tareas que añadió a Google Tasks o a Microsoft To Do, siguen allí hasta que los borres.",
@@ -338,7 +338,7 @@
       "termination": {
         "title": "Fin del uso de la app",
         "body": [
-          "Puedes dejar de usar la app y eliminar tu cuenta en cualquier momento en Ajustes → Cuenta → Eliminar cuenta. Podemos suspender o cerrar cuentas que incumplan estos términos de forma grave o repetida, o cuando lo exija la ley. Siempre que sea posible, te avisaremos antes y te explicaremos el motivo."
+          "Puedes dejar de usar la app y eliminar tu cuenta en cualquier momento en Ajustes > Cuenta > Eliminar cuenta. Podemos suspender o cerrar cuentas que incumplan estos términos de forma grave o repetida, o cuando lo exija la ley. Siempre que sea posible, te avisaremos antes y te explicaremos el motivo."
         ]
       },
       "disclaimers": {

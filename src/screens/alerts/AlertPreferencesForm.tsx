@@ -30,6 +30,7 @@ import {
   type AlertDraft,
 } from '../onboarding/alertOptions';
 import { Section } from '../shared/Section';
+import { useFormatters } from '../shared/useFormatters';
 import type { AlertPermissionState, AlertSample } from './alertHooks';
 import { useFullScreenAlarmStatus, useOpenSystemSettings } from './alertHooks';
 import { briefingTimeToDate, snoozeChoices, travelChoices, type AlertSettingsDraft } from './alertSettings';
@@ -179,6 +180,8 @@ export function AlertExtraSettings({
   const t = useT();
   const { colors } = useAppTheme();
   const [pickingTime, setPickingTime] = useState(false);
+  // 1.7.1: the stored "HH:mm" is shown in the user's clock (12 h or 24 h), like every other time.
+  const fmt = useFormatters();
 
   function onTimePicked(event: DateTimePickerEvent, value?: Date): void {
     // Android closes the dialog itself and fires once; iOS keeps the picker inline.
@@ -269,7 +272,7 @@ export function AlertExtraSettings({
         {draft.briefingEnabled ? (
           <View>
             <Button mode="outlined" onPress={() => setPickingTime(true)} testID="alerts-briefing-time">
-              {t('alerts:settings.briefing.at', { time: draft.briefingTime })}
+              {t('alerts:settings.briefing.at', { time: fmt.time(briefingTimeToDate(draft.briefingTime)) })}
             </Button>
             {pickingTime ? (
               <DateTimePicker

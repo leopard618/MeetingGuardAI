@@ -49,6 +49,23 @@ also the OTA runtime version.
   notification": the briefing is then time-sensitive (it can come through a Focus that allows
   time-sensitive notifications). Same preference (briefingFullScreen), so no rules change.
 
+### Fixed
+
+- **Legal pages** (December 1): "Last updated" now says November 23, 2026, the last change to the
+  texts (it still said November 18), and the menu paths read "Settings > Account > Delete
+  account" like the rest of the app, instead of with arrow characters. All five languages.
+- **Briefing time in 12-hour format** (December 1): the Settings > Alerts briefing time button
+  showed the raw 24-hour value ("Daily at 16:30"); it now follows the time format setting.
+- **WhatsApp, a tap on a closed proposal** (December 1): tapping Confirm or Cancel on a proposal
+  that was already applied, cancelled or replaced said "That proposal expired"; it now says
+  "That proposal is already closed" (five languages). A proposal that really timed out still
+  says expired. Server (whatsappWebhook).
+- **WhatsApp "See my day" times** (December 1): each meeting showed "2026-11-26 16:40
+  (Etc/UTC)"; it now shows "Thu, Nov 26, 16:40" in the user's zone. A shared meeting block keeps
+  its zone, as a city ("Tue, Oct 6, 16:00 (Madrid)"). Server (whatsappWebhook, where the taps are handled).
+- **TEST-GUIDE-STAGE3 C2.3** described a second opt-in as sending no welcome; it now matches the
+  design (all switches off, then one on, is a new opt-in and welcomes again).
+
 ## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
 
 ### Added

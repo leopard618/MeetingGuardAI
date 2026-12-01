@@ -205,7 +205,8 @@ async function handleConfirm(
   const s = botStrings(language);
   const claim = await deps.store.claimPendingActions(phone, nonce, deps.now());
   if (claim.status === 'none') {
-    await safeSend(deps, phone, wamid, () => deps.sender.sendText(phone, s.actionsExpired));
+    // Nothing pending for this tap: already applied or cancelled, or a newer proposal replaced it.
+    await safeSend(deps, phone, wamid, () => deps.sender.sendText(phone, s.actionsClosed));
     return;
   }
   if (claim.status === 'expired') {
@@ -232,7 +233,7 @@ async function handleConfirm(
 async function handleCancel(phone: string, wamid: string, nonce: string | null, language: AppLanguage, deps: WebhookDeps): Promise<void> {
   const s = botStrings(language);
   const claim = await deps.store.claimPendingActions(phone, nonce, deps.now());
-  const reply = claim.status === 'none' ? s.actionsExpired : s.cancelled;
+  const reply = claim.status === 'none' ? s.actionsClosed : s.cancelled;
   await safeSend(deps, phone, wamid, () => deps.sender.sendText(phone, reply));
 }
 

@@ -183,8 +183,8 @@ export function firestoreOutboundReader(db: Firestore): OutboundReader {
       const snapshot = await tasks(uid).doc(taskId).get();
       return snapshot.exists ? taskOf(taskId, snapshot.data() as Record<string, unknown>) : null;
     },
-    meetingBlock(uid, meetingId, language) {
-      return formatMeetingForShare(uid, meetingId, language, { store: meetingStore, now: () => new Date() });
+    meetingBlock(uid, meetingId, language, viewerZone) {
+      return formatMeetingForShare(uid, meetingId, language, { store: meetingStore, now: () => new Date() }, viewerZone);
     },
     async summary(uid, summaryId) {
       const snapshot = await summaries(uid).doc(summaryId).get();

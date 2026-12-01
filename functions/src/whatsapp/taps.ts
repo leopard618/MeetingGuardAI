@@ -84,7 +84,8 @@ async function route(action: TapAction, send: SendRecord, phone: string, uid: st
         }
         if (seen.has(item.meetingId)) continue;
         seen.add(item.meetingId);
-        const block = await deps.reader.meetingBlock(uid, item.meetingId, language);
+        // 1.7.1: in the user's zone, like the header's date (no "(Etc/UTC)").
+        const block = await deps.reader.meetingBlock(uid, item.meetingId, language, zone);
         if (block !== null) blocks.push(block);
       }
       const text = renderDayList({

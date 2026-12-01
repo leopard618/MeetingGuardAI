@@ -200,7 +200,7 @@
           "Guardamos suas informações enquanto sua conta existir."
         ],
         "items": [
-          "Você pode excluir sua conta a qualquer momento no app: Configurações → Conta → Excluir conta. Isso exclui permanentemente dos nossos servidores sua conta, reuniões, tarefas, notas, preferências, resumos de reuniões e endereço privado de resumos, conexão com o Fathom, registros de uso do assistente, status da assinatura, vínculo com o WhatsApp e registro de login com a Microsoft, encerra sua sessão e remove o acesso do app à sua conta do Google ou à sua conta Apple. Excluir sua conta não cancela uma assinatura comprada na App Store ou no Google Play: cancele-a lá.",
+          "Você pode excluir sua conta a qualquer momento no app: Configurações > Conta > Excluir conta. Isso exclui permanentemente dos nossos servidores sua conta, reuniões, tarefas, notas, preferências, resumos de reuniões e endereço privado de resumos, conexão com o Fathom, registros de uso do assistente, status da assinatura, vínculo com o WhatsApp e registro de login com a Microsoft, encerra sua sessão e remove o acesso do app à sua conta do Google ou à sua conta Apple. Excluir sua conta não cancela uma assinatura comprada na App Store ou no Google Play: cancele-a lá.",
           "Se você não conseguir mais entrar, escreva para {{email}} a partir do endereço de e-mail da sua conta e peça que a excluamos.",
           "Quando você exclui uma reunião, um registro mínimo sem o conteúdo dela (identificadores e horário) é guardado por até 60 dias para que a exclusão chegue aos seus outros dispositivos e calendários; depois disso, nosso servidor o apaga automaticamente.",
           "Os eventos que o app adicionou ao Google Calendar, ao Outlook ou ao calendário do seu celular, e as tarefas que ele adicionou ao Google Tasks ou ao Microsoft To Do, ficam lá até que você os exclua.",
@@ -338,7 +338,7 @@
       "termination": {
         "title": "Encerramento do uso do app",
         "body": [
-          "Você pode deixar de usar o app e excluir sua conta a qualquer momento em Configurações → Conta → Excluir conta. Podemos suspender ou encerrar contas que violem estes termos de forma grave ou repetida, ou quando a lei exigir. Sempre que possível, avisaremos você antes e explicaremos o motivo."
+          "Você pode deixar de usar o app e excluir sua conta a qualquer momento em Configurações > Conta > Excluir conta. Podemos suspender ou encerrar contas que violem estes termos de forma grave ou repetida, ou quando a lei exigir. Sempre que possível, avisaremos você antes e explicaremos o motivo."
         ]
       },
       "disclaimers": {
