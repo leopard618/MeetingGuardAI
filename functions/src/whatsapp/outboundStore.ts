@@ -17,7 +17,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 
 import { WHATSAPP_OUTBOUND_TUNING } from '../config';
 import { WHATSAPP_MESSAGE_SWITCHES, type WhatsappMessageSwitches } from '../shared/aiContract';
-import type { OutboundKind, TemplateLanguage } from './templates';
+import { isTemplateLanguage, type OutboundKind, type TemplateLanguage } from './templates';
 
 export const WHATSAPP_SENDS_COLLECTION = 'whatsappSends';
 export const WHATSAPP_TEMPLATES_COLLECTION = 'whatsappTemplates';
@@ -163,7 +163,7 @@ function parseSend(sendId: string, raw: unknown): SendRecord | null {
     createdAt: str(d.createdAt) ?? '',
     sentAt: str(d.sentAt),
     phone: str(d.phone),
-    language: d.language === 'es' || d.language === 'en' ? d.language : null,
+    language: isTemplateLanguage(d.language) ? d.language : null,
     wamid: str(d.wamid),
     errorCode: typeof d.errorCode === 'number' ? d.errorCode : null,
     reason: str(d.reason),

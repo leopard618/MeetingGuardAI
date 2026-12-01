@@ -3,6 +3,28 @@
 All notable changes to Meeting Guard AI. Versions follow `version` in `app.config.js`. That value is
 also the OTA runtime version.
 
+## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
+
+### Added
+
+- **WhatsApp templates in pt_BR, fr and de** (December 1): the 7 templates (agenda, debrief,
+  meeting confirmation, commitments, task and follow-up reminders, welcome) now have Brazilian
+  Portuguese, French and German versions, submitted to Meta as Utility. Users whose app language
+  is pt, fr or de get them; the values (times, dates, due moments, meeting and task counts, the
+  welcome list) are written in the same language. The admin WhatsApp panel lists all 35 rows.
+  Submission texts: docs/v2/WhatsApp-Templates-PT-FR-DE-2026-12-01.md.
+
+### Changed
+
+- **English fallback**: a template language Meta has not approved (or moved to Marketing) now
+  gets the English template with English values, instead of no message. Before, Spanish users
+  got nothing in that case.
+
+### Fixed
+
+- **Commitments without a meeting date** read "on today"; they now show today's date.
+- **"See my day" header date** was always in English for pt, fr and de users.
+
 ## [Unreleased] - Executive assistant (A1 to A5, switched off)
 
 The AI executive assistant of the November 10, 2026 plan, built in steps. Nothing here is visible

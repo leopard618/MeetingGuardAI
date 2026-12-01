@@ -24,6 +24,7 @@ import { phoneLogId } from './signature';
 import {
   FALLBACK_MEETING,
   TEMPLATES,
+  atClock,
   atTime,
   cleanValue,
   dueMoment,
@@ -32,6 +33,7 @@ import {
   renderTemplate,
   shortDate,
   templateLanguageOf,
+  todayWord,
   weekdayDate,
   type OutboundKind,
   type TemplateLanguage,
@@ -182,29 +184,74 @@ export function reminderDedupeKey(uid: string, taskId: string, fireAt: string): 
 // Template values (section 3)
 // ---------------------------------------------------------------------------------------------
 
+interface ValueWords {
+  noMeetings: string;
+  allDay(n: number, title: string): string;
+  one(time: string, title: string): string;
+  many(n: number, time: string, title: string): string;
+  tasksToday(dueToday: number): string;
+  andOverdue(today: string, overdue: number): string;
+}
+
+const VALUE_WORDS: Readonly<Record<TemplateLanguage, ValueWords>> = {
+  en: {
+    noMeetings: 'no meetings',
+    allDay: (n, title) => `${n} all-day ${n === 1 ? 'meeting' : 'meetings'} (${title})`,
+    one: (time, title) => `1 meeting ${time} (${title})`,
+    many: (n, time, title) => `${n} meetings, the first ${time} (${title})`,
+    tasksToday: (n) => (n === 0 ? 'none due today' : `${n} due today`),
+    andOverdue: (today, n) => `${today} and ${n} overdue`,
+  },
+  es: {
+    noMeetings: 'sin reuniones',
+    allDay: (n, title) => `${n} ${n === 1 ? 'reunión' : 'reuniones'} de todo el día (${title})`,
+    one: (time, title) => `1 reunión ${time} (${title})`,
+    many: (n, time, title) => `${n} reuniones, la primera ${time} (${title})`,
+    tasksToday: (n) => (n === 0 ? 'ninguna para hoy' : `${n} para hoy`),
+    andOverdue: (today, n) => `${today} y ${n} ${n === 1 ? 'vencida' : 'vencidas'}`,
+  },
+  pt_BR: {
+    noMeetings: 'nenhuma reunião',
+    allDay: (n, title) => `${n} ${n === 1 ? 'reunião' : 'reuniões'} de dia inteiro (${title})`,
+    one: (time, title) => `1 reunião ${time} (${title})`,
+    many: (n, time, title) => `${n} reuniões, a primeira ${time} (${title})`,
+    tasksToday: (n) => (n === 0 ? 'nenhuma para hoje' : `${n} para hoje`),
+    andOverdue: (today, n) => `${today} e ${n} ${n === 1 ? 'atrasada' : 'atrasadas'}`,
+  },
+  fr: {
+    noMeetings: 'aucune réunion',
+    allDay: (n, title) => `${n} ${n === 1 ? 'réunion' : 'réunions'} sur toute la journée (${title})`,
+    one: (time, title) => `1 réunion ${time} (${title})`,
+    many: (n, time, title) => `${n} réunions, la première ${time} (${title})`,
+    tasksToday: (n) => (n === 0 ? "aucune pour aujourd'hui" : `${n} pour aujourd'hui`),
+    andOverdue: (today, n) => `${today} et ${n} en retard`,
+  },
+  de: {
+    noMeetings: 'keine Meetings',
+    allDay: (n, title) => `${n} ${n === 1 ? 'ganztägiges Meeting' : 'ganztägige Meetings'} (${title})`,
+    one: (time, title) => `1 Meeting ${time} (${title})`,
+    many: (n, time, title) => `${n} Meetings, das erste ${time} (${title})`,
+    tasksToday: (n) => (n === 0 ? 'keine für heute' : `${n} für heute`),
+    andOverdue: (today, n) => `${today} und ${n} überfällig`,
+  },
+};
+
 export function agendaMeetingsPhrase(language: TemplateLanguage, items: readonly DayItem[], zone: string): string {
-  if (items.length === 0) return language === 'es' ? 'sin reuniones' : 'no meetings';
+  const words = VALUE_WORDS[language];
+  if (items.length === 0) return words.noMeetings;
   const timed = items.filter((item) => !item.allDay);
   const n = items.length;
-  if (timed.length === 0) {
-    const title = cleanValue(items[0]!.title, 60, FALLBACK_MEETING[language]);
-    if (language === 'es') return `${n} ${n === 1 ? 'reunión' : 'reuniones'} de todo el día (${title})`;
-    return `${n} all-day ${n === 1 ? 'meeting' : 'meetings'} (${title})`;
-  }
+  if (timed.length === 0) return words.allDay(n, cleanValue(items[0]!.title, 60, FALLBACK_MEETING[language]));
   const first = timed[0]!;
   const title = cleanValue(first.title, 60, FALLBACK_MEETING[language]);
   const time = atTime(language, new Date(first.startAt), zone);
-  if (language === 'es') return n === 1 ? `1 reunión ${time} (${title})` : `${n} reuniones, la primera ${time} (${title})`;
-  return n === 1 ? `1 meeting ${time} (${title})` : `${n} meetings, the first ${time} (${title})`;
+  return n === 1 ? words.one(time, title) : words.many(n, time, title);
 }
 
 export function agendaTasksPhrase(language: TemplateLanguage, dueToday: number, overdue: number): string {
-  if (language === 'es') {
-    const today = dueToday === 0 ? 'ninguna para hoy' : `${dueToday} para hoy`;
-    return overdue === 0 ? today : `${today} y ${overdue} ${overdue === 1 ? 'vencida' : 'vencidas'}`;
-  }
-  const today = dueToday === 0 ? 'none due today' : `${dueToday} due today`;
-  return overdue === 0 ? today : `${today} and ${overdue} overdue`;
+  const words = VALUE_WORDS[language];
+  const today = words.tasksToday(dueToday);
+  return overdue === 0 ? today : words.andOverdue(today, overdue);
 }
 
 export function taskCounts(tasks: readonly TaskView[], today: string): { dueToday: number; overdue: number } {
@@ -218,27 +265,79 @@ export function taskCounts(tasks: readonly TaskView[], today: string): { dueToda
   return { dueToday, overdue };
 }
 
+interface WelcomeWords {
+  agenda(at: string): string;
+  debrief: string;
+  confirmations: string;
+  commitments: string;
+  reminders: string;
+  and: string;
+  /** The value when no switch is on (never empty). */
+  fallback: string;
+}
+
+const WELCOME_WORDS: Readonly<Record<TemplateLanguage, WelcomeWords>> = {
+  en: {
+    agenda: (at) => `your daily agenda ${at}`,
+    debrief: 'debrief prompts',
+    confirmations: 'meeting confirmations',
+    commitments: 'commitments to review',
+    reminders: 'task reminders',
+    and: 'and',
+    fallback: 'your messages',
+  },
+  es: {
+    agenda: (at) => `tu agenda diaria ${at}`,
+    debrief: 'los avisos de resumen',
+    confirmations: 'las confirmaciones de reuniones',
+    commitments: 'los compromisos por revisar',
+    reminders: 'los recordatorios de tareas',
+    and: 'y',
+    fallback: 'tus mensajes',
+  },
+  pt_BR: {
+    agenda: (at) => `sua agenda diária ${at}`,
+    debrief: 'os avisos de resumo',
+    confirmations: 'as confirmações de reuniões',
+    commitments: 'os compromissos para revisar',
+    reminders: 'os lembretes de tarefas',
+    and: 'e',
+    fallback: 'suas mensagens',
+  },
+  fr: {
+    agenda: (at) => `votre agenda quotidien ${at}`,
+    debrief: 'les invitations au compte rendu',
+    confirmations: 'les confirmations de réunion',
+    commitments: 'les engagements à examiner',
+    reminders: 'les rappels de tâches',
+    and: 'et',
+    fallback: 'vos messages',
+  },
+  de: {
+    agenda: (at) => `Ihre tägliche Agenda ${at}`,
+    debrief: 'Hinweise zur Nachbesprechung',
+    confirmations: 'Meeting-Bestätigungen',
+    commitments: 'Zusagen zur Prüfung',
+    reminders: 'Aufgabenerinnerungen',
+    and: 'und',
+    fallback: 'Ihre Nachrichten',
+  },
+};
+
 /** The switches now on, in one line, for the welcome (3.7). */
 export function welcomePhrase(language: TemplateLanguage, record: MessagesRecord, briefingTime: string): string {
   const time = briefingTime.replace(/^0(\d)/, '$1');
+  const hour = Number(time.split(':')[0]);
+  const words = WELCOME_WORDS[language];
   const parts: string[] = [];
   const s = record.switches;
-  if (language === 'es') {
-    if (s.agenda) parts.push(`tu agenda diaria a las ${time}`);
-    if (s.debrief) parts.push('los avisos de resumen');
-    if (s.confirmations) parts.push('las confirmaciones de reuniones');
-    if (s.commitments) parts.push('los compromisos por revisar');
-    if (s.reminders) parts.push('los recordatorios de tareas');
-  } else {
-    if (s.agenda) parts.push(`your daily agenda at ${time}`);
-    if (s.debrief) parts.push('debrief prompts');
-    if (s.confirmations) parts.push('meeting confirmations');
-    if (s.commitments) parts.push('commitments to review');
-    if (s.reminders) parts.push('task reminders');
-  }
-  const and = language === 'es' ? 'y' : 'and';
+  if (s.agenda) parts.push(words.agenda(atClock(language, hour, time)));
+  if (s.debrief) parts.push(words.debrief);
+  if (s.confirmations) parts.push(words.confirmations);
+  if (s.commitments) parts.push(words.commitments);
+  if (s.reminders) parts.push(words.reminders);
   if (parts.length <= 1) return parts[0] ?? '';
-  return `${parts.slice(0, -1).join(', ')} ${and} ${parts[parts.length - 1]}`;
+  return `${parts.slice(0, -1).join(', ')} ${words.and} ${parts[parts.length - 1]}`;
 }
 
 /** "<name>: what" titles of follow-ups lose the prefix (whatsappRender.ts titleWords). */
@@ -368,7 +467,7 @@ async function prepare(send: SendRecord, record: MessagesRecord, prefs: UserPref
   const now = deps.now();
   switch (send.kind) {
     case 'welcome':
-      return { ok: true, prepared: { kind: 'welcome', params: [cleanValue(welcomePhrase(language, record, prefs.briefingTime), 200, language === 'es' ? 'tus mensajes' : 'your messages')] } };
+      return { ok: true, prepared: { kind: 'welcome', params: [cleanValue(welcomePhrase(language, record, prefs.briefingTime), 200, WELCOME_WORDS[language].fallback)] } };
     case 'agenda': {
       const date = send.target.date ?? todayInZone(zone, now);
       const range = dayRangeUtc(date, zone);
@@ -387,7 +486,7 @@ async function prepare(send: SendRecord, record: MessagesRecord, prefs: UserPref
       if (isQuietHour(now, zone)) return { ok: 'hold', until: quietEndAfter(now, zone) };
       const summary = send.target.summaryId ? await deps.reader.summary(send.uid, send.target.summaryId) : null;
       if (summary === null || summary.status !== 'matched' || summary.handled) return { ok: false, reason: 'summary_gone' };
-      const date = summary.meetingDate ? shortDate(language, summary.meetingDate) : language === 'es' ? 'hoy' : 'today';
+      const date = shortDate(language, summary.meetingDate || todayInZone(zone, now));
       return { ok: true, prepared: { kind: 'commitments', params: [cleanValue(summary.meetingTitle, 60, FALLBACK_MEETING[language]), date] } };
     }
     case 'task':
@@ -396,7 +495,7 @@ async function prepare(send: SendRecord, record: MessagesRecord, prefs: UserPref
       if (task === null || task.status !== 'open') return { ok: false, reason: 'task_gone' };
       if (send.target.fireAt !== 'snooze' && reminderFireAt(task) !== send.target.fireAt) return { ok: false, reason: 'task_moved' };
       const due = dueInstant(task);
-      const moment = due === null ? (language === 'es' ? 'hoy' : 'today') : dueMoment(language, due, zone, now);
+      const moment = due === null ? todayWord(language) : dueMoment(language, due, zone, now);
       const kind = reminderKindOf(task);
       if (kind === 'followup') {
         const name = task.people[0]!.name;
@@ -440,15 +539,23 @@ export async function sendDue(send: SendRecord, deps: OutboundDeps): Promise<Sen
     if (send.kind === 'commitments' && !deps.reader.isCommitmentsPilot(send.uid)) return skip('not_pilot');
     const prefs = await deps.reader.prefs(send.uid);
     const zone = userZone(record, prefs) ?? 'UTC';
-    const language = templateLanguageOf(prefs.uiLanguage);
+    let language = templateLanguageOf(prefs.uiLanguage);
     const prepared = await prepare(send, record, prefs, zone, language, deps);
     if (prepared.ok === 'hold') {
       await deps.store.finish(send.sendId, { status: 'queued', queuedDueAt: prepared.until, sentAt: null, reason: 'quiet_hours' });
       return 'held';
     }
     if (prepared.ok === false) return skip(prepared.reason);
-    const { kind, params } = prepared.prepared;
-    if (!(await templateUsable(kind, language, deps))) return skip('template_unavailable');
+    let { kind, params } = prepared.prepared;
+    if (!(await templateUsable(kind, language, deps))) {
+      // A language Meta has not approved yet (or moved to Marketing) gets the English template, with
+      // the values rebuilt in English, instead of no message.
+      if (language === 'en') return skip('template_unavailable');
+      const english = await prepare(send, record, prefs, zone, 'en', deps);
+      if (english.ok !== true || !(await templateUsable(english.prepared.kind, 'en', deps))) return skip('template_unavailable');
+      language = 'en';
+      ({ kind, params } = english.prepared);
+    }
     const rendered = renderTemplate(kind, language, params, send.sendId);
     const phone = record.phoneE164;
     let wamid: string | null;

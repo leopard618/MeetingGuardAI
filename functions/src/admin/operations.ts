@@ -23,7 +23,7 @@ import { readUsageRoot } from '../assistant/quota';
 import { WHATSAPP_MESSAGE_SWITCHES, reportAlertHealthRequestSchema, type ReportAlertHealthResponse } from '../shared/aiContract';
 import { templatesModeOf } from '../whatsapp/outbound';
 import { parseMessagesRecord, WHATSAPP_SENDS_COLLECTION, WHATSAPP_TEMPLATES_COLLECTION } from '../whatsapp/outboundStore';
-import { TEMPLATES } from '../whatsapp/templates';
+import { TEMPLATES, TEMPLATE_LANGUAGES } from '../whatsapp/templates';
 import { entitlementDisplayOf, requireViewer, type AdminCaller } from './index';
 
 export const ALERT_HEALTH_COLLECTION = 'alertHealth';
@@ -104,7 +104,7 @@ export function computeWhatsappPanel(
   const byKey = new Map(templates.map((template) => [template.id, template.data]));
   const rows: WhatsappPanel['templates'] = [];
   for (const definition of Object.values(TEMPLATES)) {
-    for (const language of ['en', 'es']) {
+    for (const language of TEMPLATE_LANGUAGES) {
       const data = byKey.get(`${definition.name}_${language}`) ?? {};
       const status = str(data.status);
       const category = str(data.category);

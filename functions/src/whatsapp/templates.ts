@@ -11,7 +11,12 @@
 import { addDaysToLocalDate, getZonedParts, isValidTimeZone, todayInZone } from '../shared/time';
 import type { AppLanguage } from '../shared/aiContract';
 
-export type TemplateLanguage = 'en' | 'es';
+/**
+ * Meta's language codes, exactly as submitted and as the status sync stores them. Portuguese is
+ * Brazilian (the app's pt texts are pt-BR), and Meta has no plain "pt".
+ */
+export const TEMPLATE_LANGUAGES = ['en', 'es', 'pt_BR', 'fr', 'de'] as const;
+export type TemplateLanguage = (typeof TEMPLATE_LANGUAGES)[number];
 export type OutboundKind = 'agenda' | 'debrief' | 'confirmation' | 'commitments' | 'task' | 'followup' | 'welcome';
 
 /** The tap payload prefixes (`<prefix>:<sendId>`), one per quick-reply button. */
@@ -45,7 +50,13 @@ export interface TemplateDefinition {
   texts: Record<TemplateLanguage, TemplateTexts>;
 }
 
-const FOOTER = { en: 'Reply STOP to turn off these messages.', es: 'Responde STOP para desactivar estos mensajes.' };
+const FOOTER: Record<TemplateLanguage, string> = {
+  en: 'Reply STOP to turn off these messages.',
+  es: 'Responde STOP para desactivar estos mensajes.',
+  pt_BR: 'Responda STOP para desativar estas mensagens.',
+  fr: 'Répondez STOP pour désactiver ces messages.',
+  de: 'Antworten Sie STOP, um diese Nachrichten abzuschalten.',
+};
 const HOUR = 3600;
 
 export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
@@ -68,6 +79,25 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         footer: FOOTER.es,
         buttons: ['Ver mi día'],
       },
+      pt_BR: {
+        header: 'Seu dia',
+        body: 'Esta é sua agenda de hoje no Meeting Guard AI: {{1}}. Tarefas: {{2}}.\n\nToque em "Ver meu dia" para ver a lista completa com horários e locais.',
+        footer: FOOTER.pt_BR,
+        buttons: ['Ver meu dia'],
+      },
+      fr: {
+        // fr and de reworded at submission (Dec 2026): Meta's check flagged the first French text as Marketing.
+        header: 'Votre agenda du jour',
+        body: 'Votre agenda Meeting Guard AI pour aujourd\'hui: {{1}}. Tâches: {{2}}.\n\nVous recevez ce message car vous avez activé l\'agenda quotidien. Touchez "Voir ma journée" pour la liste complète avec les heures et les lieux.',
+        footer: FOOTER.fr,
+        buttons: ['Voir ma journée'],
+      },
+      de: {
+        header: 'Ihre Agenda für heute',
+        body: 'Ihre Meeting Guard AI Agenda für heute: {{1}}. Aufgaben: {{2}}.\n\nSie erhalten diese Nachricht, weil Sie die tägliche Agenda eingeschaltet haben. Tippen Sie auf "Mein Tag", um die vollständige Liste mit Zeiten und Orten zu sehen.',
+        footer: FOOTER.de,
+        buttons: ['Mein Tag'],
+      },
     },
   },
   debrief: {
@@ -88,6 +118,24 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         body: 'Tu reunión "{{1}}" ya terminó. ¿Quieres anotar lo que se acordó?\n\nToca "Resumen" y cuéntame quién hace qué y para cuándo. Lo convertiré en tareas para que las confirmes.',
         footer: FOOTER.es,
         buttons: ['Resumen', 'Esta vez no'],
+      },
+      pt_BR: {
+        header: 'Como foi?',
+        body: 'Sua reunião "{{1}}" terminou. Quer anotar o que foi combinado?\n\nToque em "Resumo" e me diga quem faz o quê e até quando. Eu transformo isso em tarefas para você confirmar.',
+        footer: FOOTER.pt_BR,
+        buttons: ['Resumo', 'Agora não'],
+      },
+      fr: {
+        header: "Comment ça s'est passé?",
+        body: 'Votre réunion "{{1}}" est terminée. Voulez-vous noter ce qui a été convenu?\n\nTouchez "Compte rendu" et dites-moi qui fait quoi, et pour quand. J\'en ferai des tâches à confirmer.',
+        footer: FOOTER.fr,
+        buttons: ['Compte rendu', 'Pas cette fois'],
+      },
+      de: {
+        header: 'Wie ist es gelaufen?',
+        body: 'Ihr Meeting "{{1}}" ist zu Ende. Möchten Sie festhalten, was vereinbart wurde?\n\nTippen Sie auf "Nachbesprechung" und sagen Sie mir, wer was bis wann macht. Ich mache daraus Aufgaben zum Bestätigen.',
+        footer: FOOTER.de,
+        buttons: ['Nachbesprechung', 'Diesmal nicht'],
       },
     },
   },
@@ -110,6 +158,24 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         footer: FOOTER.es,
         buttons: ['Detalles'],
       },
+      pt_BR: {
+        header: 'Reunião salva',
+        body: 'O Meeting Guard AI salvou sua reunião "{{1}}" para {{2}}.\n\nToque em "Detalhes" para vê-la aqui, ou abra o app para alterá-la.',
+        footer: FOOTER.pt_BR,
+        buttons: ['Detalhes'],
+      },
+      fr: {
+        header: 'Réunion enregistrée',
+        body: 'Meeting Guard AI a enregistré votre réunion "{{1}}" pour {{2}}.\n\nTouchez "Détails" pour la voir ici, ou ouvrez l\'application pour la modifier.',
+        footer: FOOTER.fr,
+        buttons: ['Détails'],
+      },
+      de: {
+        header: 'Meeting gespeichert',
+        body: 'Meeting Guard AI hat Ihr Meeting "{{1}}" für {{2}} gespeichert.\n\nTippen Sie auf "Details", um es hier zu sehen, oder öffnen Sie die App, um es zu ändern.',
+        footer: FOOTER.de,
+        buttons: ['Details'],
+      },
     },
   },
   commitments: {
@@ -131,6 +197,24 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         footer: FOOTER.es,
         buttons: ['Compromisos'],
       },
+      pt_BR: {
+        header: 'Compromissos para revisar',
+        body: 'O resumo do seu assistente de anotações sobre "{{1}}" do dia {{2}} foi arquivado no Meeting Guard AI. Ele traz compromissos que você pode transformar em tarefas.\n\nToque em "Compromissos" ou escreva compromissos para revisá-los. Nada é adicionado até você responder.',
+        footer: FOOTER.pt_BR,
+        buttons: ['Compromissos'],
+      },
+      fr: {
+        header: 'Engagements à examiner',
+        body: 'Le compte rendu de votre outil de prise de notes pour "{{1}}" du {{2}} est classé dans Meeting Guard AI. Il contient des engagements que vous pouvez transformer en tâches.\n\nTouchez "Engagements" ou écrivez engagements pour les examiner. Rien n\'est ajouté avant votre réponse.',
+        footer: FOOTER.fr,
+        buttons: ['Engagements'],
+      },
+      de: {
+        header: 'Zusagen zur Prüfung',
+        body: 'Die Zusammenfassung Ihres Notiz-Assistenten zu "{{1}}" vom {{2}} ist in Meeting Guard AI abgelegt. Sie enthält Zusagen, die Sie in Aufgaben umwandeln können.\n\nTippen Sie auf "Zusagen" oder schreiben Sie Zusagen, um sie zu prüfen. Es wird nichts hinzugefügt, bevor Sie antworten.',
+        footer: FOOTER.de,
+        buttons: ['Zusagen'],
+      },
     },
   },
   task: {
@@ -151,6 +235,24 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         body: 'Recordatorio de Meeting Guard AI: tu tarea "{{1}}", para {{2}}.\n\nToca "Marcar como hecha" cuando la termines, o "Recuérdamelo en 1 hora".',
         footer: FOOTER.es,
         buttons: ['Marcar como hecha', 'Recuérdamelo en 1 hora'],
+      },
+      pt_BR: {
+        header: 'Lembrete de tarefa',
+        body: 'Lembrete do Meeting Guard AI: sua tarefa "{{1}}", para {{2}}.\n\nToque em "Marcar como feita" quando terminar, ou em "Lembrar em 1 hora".',
+        footer: FOOTER.pt_BR,
+        buttons: ['Marcar como feita', 'Lembrar em 1 hora'],
+      },
+      fr: {
+        header: 'Rappel de tâche',
+        body: 'Rappel de Meeting Guard AI: votre tâche "{{1}}", prévue {{2}}.\n\nTouchez "Marquer terminée" quand elle est finie, ou "Rappel dans 1 heure".',
+        footer: FOOTER.fr,
+        buttons: ['Marquer terminée', 'Rappel dans 1 heure'],
+      },
+      de: {
+        header: 'Aufgabenerinnerung',
+        body: 'Erinnerung von Meeting Guard AI: Ihre Aufgabe "{{1}}", fällig {{2}}.\n\nTippen Sie auf "Erledigt", wenn sie fertig ist, oder auf "In 1 Stunde erinnern".',
+        footer: FOOTER.de,
+        buttons: ['Erledigt', 'In 1 Stunde erinnern'],
       },
     },
   },
@@ -174,6 +276,24 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         footer: FOOTER.es,
         buttons: ['Marcar como hecha', 'Recuérdamelo en 1 hora'],
       },
+      pt_BR: {
+        header: 'Lembrete de acompanhamento',
+        body: 'Lembrete do Meeting Guard AI: sua tarefa de acompanhamento com {{1}}, "{{2}}", para {{3}}.\n\nToque em "Marcar como feita" quando terminar, ou em "Lembrar em 1 hora".',
+        footer: FOOTER.pt_BR,
+        buttons: ['Marcar como feita', 'Lembrar em 1 hora'],
+      },
+      fr: {
+        header: 'Rappel de suivi',
+        body: 'Rappel de Meeting Guard AI: votre tâche de suivi avec {{1}}, "{{2}}", prévue {{3}}.\n\nTouchez "Marquer terminée" quand elle est finie, ou "Rappel dans 1 heure".',
+        footer: FOOTER.fr,
+        buttons: ['Marquer terminée', 'Rappel dans 1 heure'],
+      },
+      de: {
+        header: 'Follow-up-Erinnerung',
+        body: 'Erinnerung von Meeting Guard AI: Ihre Follow-up-Aufgabe mit {{1}}, "{{2}}", fällig {{3}}.\n\nTippen Sie auf "Erledigt", wenn sie fertig ist, oder auf "In 1 Stunde erinnern".',
+        footer: FOOTER.de,
+        buttons: ['Erledigt', 'In 1 Stunde erinnern'],
+      },
     },
   },
   welcome: {
@@ -195,13 +315,37 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         footer: null,
         buttons: [],
       },
+      pt_BR: {
+        header: 'Mensagens do WhatsApp ativadas',
+        body: 'Você ativou as mensagens de WhatsApp do Meeting Guard AI para {{1}}.\n\nVocê pode alterá-las quando quiser no app, em Configurações > Integrações > Assistente do WhatsApp. Responda STOP aqui para desativar todas.',
+        footer: null,
+        buttons: [],
+      },
+      fr: {
+        header: 'Messages WhatsApp activés',
+        body: 'Vous avez activé les messages WhatsApp de Meeting Guard AI pour {{1}}.\n\nVous pouvez les modifier à tout moment dans l\'application, dans Paramètres > Intégrations > Assistant WhatsApp. Répondez STOP ici pour tous les désactiver.',
+        footer: null,
+        buttons: [],
+      },
+      de: {
+        header: 'WhatsApp-Nachrichten sind an',
+        body: 'Sie haben WhatsApp-Nachrichten von Meeting Guard AI für {{1}} eingeschaltet.\n\nSie können sie jederzeit in der App ändern, unter Einstellungen > Integrationen > WhatsApp-Assistent. Antworten Sie hier STOP, um alle abzuschalten.',
+        footer: null,
+        buttons: [],
+      },
     },
   },
 };
 
-/** 'es' users get the Spanish templates; every other language the English ones (section 8, q. 10). */
+const TEMPLATE_LANGUAGE_OF: Readonly<Record<string, TemplateLanguage>> = { en: 'en', es: 'es', pt: 'pt_BR', fr: 'fr', de: 'de' };
+
+/** The app language's templates (Dec 2026: pt, fr and de added); anything unknown gets English. */
 export function templateLanguageOf(language: AppLanguage | string): TemplateLanguage {
-  return language === 'es' ? 'es' : 'en';
+  return Object.prototype.hasOwnProperty.call(TEMPLATE_LANGUAGE_OF, language) ? TEMPLATE_LANGUAGE_OF[language]! : 'en';
+}
+
+export function isTemplateLanguage(value: unknown): value is TemplateLanguage {
+  return (TEMPLATE_LANGUAGES as readonly unknown[]).includes(value);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -218,7 +362,7 @@ export function cleanValue(value: string | null | undefined, max: number, fallba
   return word.replace(/[\s,;:.-]+$/, '') || fallback;
 }
 
-export const FALLBACK_MEETING = { en: 'Meeting', es: 'Reunión' } as const;
+export const FALLBACK_MEETING: Readonly<Record<TemplateLanguage, string>> = { en: 'Meeting', es: 'Reunión', pt_BR: 'Reunião', fr: 'Réunion', de: 'Meeting' };
 
 // ---------------------------------------------------------------------------------------------
 // Time and date phrases ("H:MM" 24-hour with no leading zero on the hour)
@@ -229,20 +373,85 @@ export function hourMinute(instant: Date, timeZone: string): { hour: number; tex
   return { hour: parts.hour, text: `${parts.hour}:${String(parts.minute).padStart(2, '0')}` };
 }
 
-/** "at 9:30" / "a las 9:30" ("a la 1:30" for the hour 1). */
-export function atTime(language: TemplateLanguage, instant: Date, timeZone: string): string {
-  const { hour, text } = hourMinute(instant, timeZone);
-  if (language === 'es') return `${hour === 1 ? 'a la' : 'a las'} ${text}`;
-  return `at ${text}`;
+/** The preposition before a clock time; Spanish and Portuguese use the singular for the hour 1. */
+export function atClock(language: TemplateLanguage, hour: number, text: string): string {
+  switch (language) {
+    case 'es':
+      return `${hour === 1 ? 'a la' : 'a las'} ${text}`;
+    case 'pt_BR':
+      return `${hour === 1 ? 'à' : 'às'} ${text}`;
+    case 'fr':
+      return `à ${text}`;
+    case 'de':
+      return `um ${text}`;
+    default:
+      return `at ${text}`;
+  }
 }
 
-const WEEKDAYS = {
-  en: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
-  es: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
-};
-const MONTHS = {
-  en: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
-  es: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+/** "at 9:30" / "a las 9:30" ("a la 1:30") / "às 9:30" ("à 1:30") / "à 9:30" / "um 9:30". */
+export function atTime(language: TemplateLanguage, instant: Date, timeZone: string): string {
+  const { hour, text } = hourMinute(instant, timeZone);
+  return atClock(language, hour, text);
+}
+
+interface DateWords {
+  weekdays: readonly string[];
+  months: readonly string[];
+  shortDate(day: number, month: string): string;
+  weekdayDate(weekday: string, day: number, month: string): string;
+  today: string;
+  tomorrow: string;
+  /** The due moment on another day, before the time: "on Fri, Nov 13". */
+  onDate(weekdayDate: string): string;
+}
+
+const DATE_WORDS: Readonly<Record<TemplateLanguage, DateWords>> = {
+  en: {
+    weekdays: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'],
+    months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+    shortDate: (day, month) => `${month} ${day}`,
+    weekdayDate: (weekday, day, month) => `${weekday}, ${month} ${day}`,
+    today: 'today',
+    tomorrow: 'tomorrow',
+    onDate: (date) => `on ${date}`,
+  },
+  es: {
+    weekdays: ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'],
+    months: ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+    shortDate: (day, month) => `${day} ${month}`,
+    weekdayDate: (weekday, day, month) => `${weekday} ${day} ${month}`,
+    today: 'hoy',
+    tomorrow: 'mañana',
+    onDate: (date) => `el ${date}`,
+  },
+  pt_BR: {
+    weekdays: ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'],
+    months: ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'],
+    shortDate: (day, month) => `${day} de ${month}`,
+    weekdayDate: (weekday, day, month) => `${weekday}, ${day} de ${month}`,
+    today: 'hoje',
+    tomorrow: 'amanhã',
+    onDate: (date) => date,
+  },
+  fr: {
+    weekdays: ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'],
+    months: ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'],
+    shortDate: (day, month) => `${day} ${month}`,
+    weekdayDate: (weekday, day, month) => `${weekday} ${day} ${month}`,
+    today: "aujourd'hui",
+    tomorrow: 'demain',
+    onDate: (date) => `le ${date}`,
+  },
+  de: {
+    weekdays: ['So.', 'Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.'],
+    months: ['Jan.', 'Feb.', 'März', 'Apr.', 'Mai', 'Juni', 'Juli', 'Aug.', 'Sept.', 'Okt.', 'Nov.', 'Dez.'],
+    shortDate: (day, month) => `${day}. ${month}`,
+    weekdayDate: (weekday, day, month) => `${weekday}, ${day}. ${month}`,
+    today: 'heute',
+    tomorrow: 'morgen',
+    onDate: (date) => `am ${date}`,
+  },
 };
 
 function localDateParts(date: string): { year: number; month: number; day: number; weekday: number } {
@@ -251,33 +460,41 @@ function localDateParts(date: string): { year: number; month: number; day: numbe
   return { year, month, day, weekday };
 }
 
-/** "Oct 16" / "16 oct". */
+/** "Oct 16" / "16 oct" / "16 de out" / "16 oct." / "16. Okt.". */
 export function shortDate(language: TemplateLanguage, date: string): string {
   const p = localDateParts(date);
-  return language === 'es' ? `${p.day} ${MONTHS.es[p.month - 1]}` : `${MONTHS.en[p.month - 1]} ${p.day}`;
+  const words = DATE_WORDS[language];
+  return words.shortDate(p.day, words.months[p.month - 1]!);
 }
 
-/** "Fri, Nov 13" / "vie 13 nov". */
+/** "Fri, Nov 13" / "vie 13 nov" / "sex, 13 de nov" / "ven. 13 nov." / "Fr., 13. Nov.". */
 export function weekdayDate(language: TemplateLanguage, date: string): string {
   const p = localDateParts(date);
-  return language === 'es'
-    ? `${WEEKDAYS.es[p.weekday]} ${p.day} ${MONTHS.es[p.month - 1]}`
-    : `${WEEKDAYS.en[p.weekday]}, ${MONTHS.en[p.month - 1]} ${p.day}`;
+  const words = DATE_WORDS[language];
+  return words.weekdayDate(words.weekdays[p.weekday]!, p.day, words.months[p.month - 1]!);
+}
+
+/** "today" in the template language (a reminder with no due time). */
+export function todayWord(language: TemplateLanguage): string {
+  return DATE_WORDS[language].today;
 }
 
 /**
  * The due moment of a reminder: "today at 16:00", "tomorrow at 9:00", "on Fri, Oct 16 at 9:00";
- * es "hoy a las 16:00", "mañana a las 9:00", "el vie 16 oct a las 9:00".
+ * es "hoy a las 16:00", "el vie 16 oct a las 9:00"; pt "amanhã às 9:00"; fr "le ven. 16 oct. à
+ * 9:00"; de "am Fr., 16. Okt. um 9:00".
  */
 export function dueMoment(language: TemplateLanguage, due: Date, timeZone: string, now: Date): string {
   const zone = isValidTimeZone(timeZone) ? timeZone : 'UTC';
   const dueDate = todayInZone(zone, due);
   const today = todayInZone(zone, now);
   const time = atTime(language, due, zone);
-  if (dueDate === today) return language === 'es' ? `hoy ${time}` : `today ${time}`;
-  if (dueDate === addDaysToLocalDate(today, 1)) return language === 'es' ? `mañana ${time}` : `tomorrow ${time}`;
-  return language === 'es' ? `el ${weekdayDate('es', dueDate)} ${time}` : `on ${weekdayDate('en', dueDate)} ${time}`;
+  const words = DATE_WORDS[language];
+  if (dueDate === today) return `${words.today} ${time}`;
+  if (dueDate === addDaysToLocalDate(today, 1)) return `${words.tomorrow} ${time}`;
+  return `${words.onDate(weekdayDate(language, dueDate))} ${time}`;
 }
+
 
 // ---------------------------------------------------------------------------------------------
 // Rendering

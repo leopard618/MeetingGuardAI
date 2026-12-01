@@ -25,7 +25,7 @@ import { emptyMessagesRecord, newSend, sendIdOf, type MessagesRecord } from '../
 import { OptInError, applyStop, handleMessages, isStopRequest, rebuildReminders, syncTaskReminder } from '../../src/whatsapp/optin';
 import { OUTBOUND_TEXTS } from '../../src/whatsapp/outboundTexts';
 import { applyStatusEvents, extractStatusEvents, handleTap } from '../../src/whatsapp/taps';
-import { TEMPLATES, atTime, cleanValue, dueMoment, parseTap, previewText, renderTemplate, shortDate, weekdayDate } from '../../src/whatsapp/templates';
+import { TEMPLATES, TEMPLATE_LANGUAGES, atTime, cleanValue, dueMoment, parseTap, previewText, renderTemplate, shortDate, templateLanguageOf, weekdayDate } from '../../src/whatsapp/templates';
 import { syncTemplateStates } from '../../src/whatsapp/messagesIndex';
 import { SUMMARIES_COLLECTION_NAME } from '../../src/whatsapp/outboundFirestore';
 import { MEETING_SUMMARIES_COLLECTION } from '../../src/summaries/model';
@@ -119,6 +119,38 @@ describe('templates (the batch submitted to Meta)', () => {
     expect(weekdayDate('en', '2026-11-12')).toBe('Thu, Nov 12');
   });
 
+  it('every template has all five languages, with the buttons in the same order as the taps', () => {
+    for (const template of Object.values(TEMPLATES)) {
+      expect(Object.keys(template.texts).sort()).toEqual([...TEMPLATE_LANGUAGES].sort());
+      // In-window reply buttons (preview mode) allow 20 characters; the approved es "Recuérdamelo en 1 hora" is cut there.
+      for (const language of ['pt_BR', 'fr', 'de'] as const) for (const label of template.texts[language].buttons) expect(label.length).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it('app languages map to Meta codes; Portuguese is pt_BR; anything else is English', () => {
+    expect(templateLanguageOf('pt')).toBe('pt_BR');
+    expect(templateLanguageOf('fr')).toBe('fr');
+    expect(templateLanguageOf('de')).toBe('de');
+    expect(templateLanguageOf('es')).toBe('es');
+    expect(templateLanguageOf('it')).toBe('en');
+    expect(templateLanguageOf('constructor')).toBe('en');
+  });
+
+  it('pt, fr and de times, dates and due moments', () => {
+    expect(atTime('pt_BR', new Date('2026-11-23T15:30:00Z'), ZONE)).toBe('às 9:30');
+    expect(atTime('pt_BR', new Date('2026-11-23T07:30:00Z'), ZONE)).toBe('à 1:30');
+    expect(atTime('fr', new Date('2026-11-23T15:30:00Z'), ZONE)).toBe('à 9:30');
+    expect(atTime('de', new Date('2026-11-23T15:30:00Z'), ZONE)).toBe('um 9:30');
+    expect(dueMoment('pt_BR', new Date('2026-11-23T22:00:00Z'), ZONE, NOW)).toBe('hoje às 16:00');
+    expect(dueMoment('fr', new Date('2026-11-24T15:00:00Z'), ZONE, NOW)).toBe('demain à 9:00');
+    expect(dueMoment('pt_BR', new Date('2026-11-27T15:00:00Z'), ZONE, NOW)).toBe('sex, 27 de nov às 9:00');
+    expect(dueMoment('fr', new Date('2026-11-27T15:00:00Z'), ZONE, NOW)).toBe('le ven. 27 nov. à 9:00');
+    expect(dueMoment('de', new Date('2026-11-27T15:00:00Z'), ZONE, NOW)).toBe('am Fr., 27. Nov. um 9:00');
+    expect(shortDate('pt_BR', '2026-10-16')).toBe('16 de out');
+    expect(shortDate('de', '2026-03-16')).toBe('16. März');
+    expect(weekdayDate('fr', '2026-11-12')).toBe('jeu. 12 nov.');
+  });
+
   it('preview mode shows header, body with the values, and footer', () => {
     const text = previewText('debrief', 'en', ['Weekly sync']);
     expect(text).toContain('*How did it go?*');
@@ -156,12 +188,26 @@ describe('template values', () => {
     expect(agendaTasksPhrase('es', 2, 1)).toBe('2 para hoy y 1 vencida');
     expect(agendaTasksPhrase('es', 0, 3)).toBe('ninguna para hoy y 3 vencidas');
     expect(agendaTasksPhrase('es', 0, 0)).toBe('ninguna para hoy');
+    expect(agendaTasksPhrase('pt_BR', 2, 1)).toBe('2 para hoje e 1 atrasada');
+    expect(agendaTasksPhrase('fr', 0, 3)).toBe("aucune pour aujourd'hui et 3 en retard");
+    expect(agendaTasksPhrase('de', 1, 0)).toBe('1 für heute');
+  });
+
+  it('agenda meetings phrase in pt, fr and de', () => {
+    const one = [meeting('a', '2026-11-23T15:30:00Z', 30, { title: 'Weekly sync' })];
+    const three = [...one, meeting('b', '2026-11-23T17:00:00Z', 30), meeting('c', '2026-11-23T19:00:00Z', 30)];
+    expect(agendaMeetingsPhrase('pt_BR', one, ZONE)).toBe('1 reunião às 9:30 (Weekly sync)');
+    expect(agendaMeetingsPhrase('fr', three, ZONE)).toBe('3 réunions, la première à 9:30 (Weekly sync)');
+    expect(agendaMeetingsPhrase('de', [meeting('d', '2026-11-23T06:00:00Z', 1440, { allDay: true, title: 'Offsite' })], ZONE)).toBe('1 ganztägiges Meeting (Offsite)');
+    expect(agendaMeetingsPhrase('de', [], ZONE)).toBe('keine Meetings');
   });
 
   it('welcome lists the switches that are on', () => {
     const record = { ...emptyMessagesRecord(), switches: { agenda: true, debrief: false, confirmations: false, commitments: false, reminders: true } };
     expect(welcomePhrase('en', record, '08:00')).toBe('your daily agenda at 8:00 and task reminders');
     expect(welcomePhrase('es', record, '08:00')).toBe('tu agenda diaria a las 8:00 y los recordatorios de tareas');
+    expect(welcomePhrase('pt_BR', record, '08:00')).toBe('sua agenda diária às 8:00 e os lembretes de tarefas');
+    expect(welcomePhrase('de', record, '07:30')).toBe('Ihre tägliche Agenda um 7:30 und Aufgabenerinnerungen');
   });
 
   it('a reminder fires at the due time minus the minutes before, open tasks only', () => {
@@ -380,6 +426,30 @@ describe('the send gate', () => {
     marketing.reader.tasks.set(UID, [task('sm_1')]);
     await marketing.store.setTemplate('mg_task_reminder_v1', 'en', { status: 'APPROVED', category: 'MARKETING', ttlSeconds: 3600 });
     expect(await sendDue(due(marketing, 'task', { taskId: 'sm_1', fireAt: '2026-11-23T22:00:00.000Z' }), marketing.deps)).toBe('skipped');
+  });
+
+  it('live: a pt user gets pt_BR when approved, else the English template with English values', async () => {
+    const approved = world('live');
+    optIn(approved.store);
+    approved.reader.prefsByUid.set(UID, { uiLanguage: 'pt', timezone: ZONE, briefingTime: '08:00' });
+    approved.reader.tasks.set(UID, [task('sm_1')]);
+    await approved.store.setTemplate('mg_task_reminder_v1', 'pt_BR', { status: 'APPROVED', category: 'UTILITY', ttlSeconds: 3600 });
+    await approved.store.setTemplate('mg_task_reminder_v1', 'en', { status: 'APPROVED', category: 'UTILITY', ttlSeconds: 3600 });
+    const send = due(approved, 'task', { taskId: 'sm_1', fireAt: '2026-11-23T22:00:00.000Z' });
+    expect(await sendDue(send, approved.deps)).toBe('sent');
+    expect(approved.sender.sent[0]!.template).toMatchObject({ language: 'pt_BR', params: ['Send the signed proposal to Ana', 'hoje às 16:00'] });
+    expect(approved.store.sends.get(send.sendId)).toMatchObject({ language: 'pt_BR' });
+
+    const pending = world('live');
+    optIn(pending.store);
+    pending.reader.prefsByUid.set(UID, { uiLanguage: 'pt', timezone: ZONE, briefingTime: '08:00' });
+    pending.reader.tasks.set(UID, [task('sm_1')]);
+    await pending.store.setTemplate('mg_task_reminder_v1', 'pt_BR', { status: 'PENDING', category: 'UTILITY', ttlSeconds: 3600 });
+    await pending.store.setTemplate('mg_task_reminder_v1', 'en', { status: 'APPROVED', category: 'UTILITY', ttlSeconds: 3600 });
+    const send2 = due(pending, 'task', { taskId: 'sm_1', fireAt: '2026-11-23T22:00:00.000Z' });
+    expect(await sendDue(send2, pending.deps)).toBe('sent');
+    expect(pending.sender.sent[0]!.template).toMatchObject({ language: 'en', params: ['Send the signed proposal to Ana', 'today at 16:00'] });
+    expect(pending.store.sends.get(send2.sendId)).toMatchObject({ language: 'en' });
   });
 
   it('skips when the switch is off, the phone changed or the link moved', async () => {
