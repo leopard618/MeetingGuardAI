@@ -118,5 +118,16 @@
     "overdue": "En retard",
     "today": "Aujourd'hui",
     "viewAll": "Voir toutes les tâches"
+  },
+  "goodMorning": {
+    "meetings_one": "Vous avez 1 réunion aujourd'hui ({{time}}).",
+    "meetings_other": "Vous avez {{count}} réunions aujourd'hui. La première : {{time}}.",
+    "allDayOnly_one": "Aujourd'hui, vous avez 1 événement sur toute la journée.",
+    "allDayOnly_other": "Aujourd'hui, vous avez {{count}} événements sur toute la journée.",
+    "noMeetings": "Aucune réunion aujourd'hui.",
+    "assistant_one": "L'assistant IA a besoin de vous pour 1 chose.",
+    "assistant_other": "L'assistant IA a besoin de vous pour {{count}} choses.",
+    "openAssistant": "Ouvrir l'assistant",
+    "goToDay": "Voir ma journée"
   }
 }

@@ -14,6 +14,7 @@
  */
 import { AI_ALLOWANCES, type AppLanguage } from '../shared/aiContract';
 import { MAX_INTERACTIVE_BODY_CHARS } from './send';
+import { templateLanguageOf, weekdayDate } from './templates';
 
 export interface BotMeetingSummaryInput {
   title: string;
@@ -25,6 +26,18 @@ export interface BotMeetingSummaryInput {
   durationMinutes: number;
   /** Street address, join URL or null. */
   place: string | null;
+  /**
+   * 1.7.1: false when date and time are already in the reader's own zone (See my day), so no zone
+   * label is added. Default true: a shared block may be read in another country.
+   */
+  showZone?: boolean;
+}
+
+/** "Europe/Madrid" -> "Madrid", "America/Argentina/Buenos_Aires" -> "Buenos Aires", "Etc/UTC" -> "UTC". */
+export function zoneLabel(timezone: string): string {
+  if (/^(?:Etc\/)?(?:UTC|UCT|GMT|Zulu|Universal|Greenwich)(?:[+-]0)?$/i.test(timezone)) return 'UTC';
+  const last = timezone.split('/').pop() ?? timezone;
+  return last.replace(/_/g, ' ');
 }
 
 interface BotStrings {
@@ -42,6 +55,8 @@ interface BotStrings {
   partialFailure: string;
   cancelled: string;
   actionsExpired: string;
+  /** 1.7.1: a tap on a proposal that was already applied, cancelled or replaced by a newer one. */
+  actionsClosed: string;
   unsupportedType: string;
   /** M13: echoed before the answer to a voice note; {text} is what was heard. */
   voiceHeard: string;
@@ -68,6 +83,7 @@ const EN: BotStrings = {
   partialFailure: 'Some changes could not be applied. Please check in the app.',
   cancelled: 'Cancelled. I did not change anything.',
   actionsExpired: 'That proposal expired. Ask me again and I will prepare it once more.',
+  actionsClosed: 'That proposal is already closed. Ask me again if you need anything else.',
   unsupportedType: 'I can read text messages and voice notes. Please type your request or send a voice note.',
   voiceHeard: 'I heard: "{text}"',
   voiceTooLong: 'That voice note is too long for me. Please keep it under 3 minutes, or type your request.',
@@ -92,6 +108,7 @@ const ES: BotStrings = {
   partialFailure: 'Algunos cambios no se pudieron aplicar. Revísalo en la app.',
   cancelled: 'Cancelado. No cambié nada.',
   actionsExpired: 'Esa propuesta expiró. Pídemelo otra vez y la preparo de nuevo.',
+  actionsClosed: 'Esa propuesta ya está cerrada. Pídeme otra cosa si la necesitas.',
   unsupportedType: 'Puedo leer mensajes de texto y notas de voz. Escribe tu solicitud o envía una nota de voz.',
   voiceHeard: 'Te escuché: «{text}»',
   voiceTooLong: 'Esa nota de voz es demasiado larga para mí. Que dure menos de 3 minutos, o escribe tu solicitud.',
@@ -116,6 +133,7 @@ const PT: BotStrings = {
   partialFailure: 'Algumas alterações não puderam ser aplicadas. Confira no app.',
   cancelled: 'Cancelado. Não alterei nada.',
   actionsExpired: 'Essa proposta expirou. Peça de novo e eu preparo outra vez.',
+  actionsClosed: 'Essa proposta já foi encerrada. Peça de novo se precisar de outra coisa.',
   unsupportedType: 'Consigo ler mensagens de texto e áudios. Digite seu pedido ou envie um áudio.',
   voiceHeard: 'Entendi: "{text}"',
   voiceTooLong: 'Esse áudio é longo demais para mim. Mande um com menos de 3 minutos, ou digite seu pedido.',
@@ -140,6 +158,7 @@ const FR: BotStrings = {
   partialFailure: "Certaines modifications n'ont pas pu être appliquées. Vérifiez dans l'application.",
   cancelled: "Annulé. Je n'ai rien modifié.",
   actionsExpired: 'Cette proposition a expiré. Redemandez-moi et je la préparerai à nouveau.',
+  actionsClosed: "Cette proposition est déjà close. Redemandez-moi si vous avez besoin d'autre chose.",
   unsupportedType: 'Je peux lire les messages texte et les messages vocaux. Écrivez votre demande ou envoyez un message vocal.',
   voiceHeard: "J'ai entendu: « {text} »",
   voiceTooLong: 'Ce message vocal est trop long pour moi. Gardez-le sous 3 minutes, ou écrivez votre demande.',
@@ -164,6 +183,7 @@ const DE: BotStrings = {
   partialFailure: 'Einige Änderungen konnten nicht übernommen werden. Bitte prüfen Sie das in der App.',
   cancelled: 'Abgebrochen. Ich habe nichts geändert.',
   actionsExpired: 'Dieser Vorschlag ist abgelaufen. Fragen Sie mich noch einmal, dann bereite ich ihn erneut vor.',
+  actionsClosed: 'Dieser Vorschlag ist bereits abgeschlossen. Fragen Sie mich noch einmal, wenn Sie etwas anderes brauchen.',
   unsupportedType: 'Ich kann Textnachrichten und Sprachnachrichten lesen. Bitte schreiben Sie Ihre Anfrage oder senden Sie eine Sprachnachricht.',
   voiceHeard: 'Ich habe verstanden: "{text}"',
   voiceTooLong: 'Diese Sprachnachricht ist mir zu lang. Bitte bleiben Sie unter 3 Minuten oder schreiben Sie Ihre Anfrage.',
@@ -194,7 +214,10 @@ export function bilingual(key: 'linkPrompt' | 'linkSuccess' | 'codeExpired' | 'f
  */
 export function formatMeetingSummary(language: AppLanguage, meeting: BotMeetingSummaryInput): string {
   const s = botStrings(language).summaryLabels;
-  const when = meeting.time === null ? `${meeting.date} (${s.allDay})` : `${meeting.date} ${meeting.time} (${meeting.timezone})`;
+  // 1.7.1: "Thu, Nov 26, 16:40 (Madrid)" instead of "2026-11-26 16:40 (Europe/Madrid)".
+  const day = weekdayDate(templateLanguageOf(language), meeting.date);
+  const zone = meeting.showZone === false ? '' : ` (${zoneLabel(meeting.timezone)})`;
+  const when = meeting.time === null ? `${day} (${s.allDay})` : `${day}, ${meeting.time.replace(/^0(\d)/, '$1')}${zone}`;
   const lines = [`*${meeting.title}*`, `${s.when}: ${when}`, `${s.duration}: ${meeting.durationMinutes} ${s.minutes}`];
   if (meeting.place !== null && meeting.place.length > 0) lines.push(`${s.where}: ${meeting.place}`);
   return lines.join('\n');

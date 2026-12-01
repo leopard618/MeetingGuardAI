@@ -391,6 +391,8 @@ function isRulesSkewEntry(entry: OutboxEntry): boolean {
   if (entry.kind !== 'meeting' || entry.data === null) return false;
   const doc = entry.data;
   if (doc.recurrence !== undefined || doc.recurrenceOverrides !== undefined || doc.seriesId !== undefined) return true;
+  // 1.7.1: a travel time is only allowed once the 1.7.1 rules are deployed.
+  if (doc.travelMinutes !== undefined) return true;
   if (doc.source === 'outlook') return true;
   const external = doc.external;
   if (external !== null && typeof external === 'object' && !Array.isArray(external)) {
@@ -2195,6 +2197,7 @@ export class DataEngine {
       preparationTips: master.preparationTips,
       customAlertTimes: master.customAlertTimes,
       alertIntensity: master.alertIntensity,
+      travelMinutes: master.travelMinutes,
       notes: master.notes,
       status: master.status,
       recurrence: split.tailRule,

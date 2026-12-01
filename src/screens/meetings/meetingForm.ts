@@ -8,7 +8,8 @@
  *   saved as { provider: 'google_meet', url: null }: the Google Calendar push then creates a real
  *   Meet link (conferenceData.createRequest).
  * - Alerts: "use my defaults" (customAlertTimes null) or custom minutes-before offsets, plus an
- *   optional intensity override (alertIntensity null = the preference).
+ *   optional intensity override (alertIntensity null = the preference) and, for a meeting at a
+ *   real address, the leave-on-time travel time (1.7.1; null = the preference).
  */
 import {
   AI_LIMITS,
@@ -103,6 +104,8 @@ export interface MeetingFormDraft {
   customAlerts: boolean;
   alertTimes: number[];
   alertIntensity: IntensityChoice;
+  /** 1.7.1 leave-on-time reminder: null = the default of Settings > Alerts, 0 = none, else minutes. */
+  travelMinutes: number | null;
   notes: string;
   /** Recurrence (§16). 'none' = a one-off meeting; the other repeat fields are then ignored. */
   repeat: RepeatChoice;
@@ -179,6 +182,7 @@ export function newMeetingDraft(options: {
     customAlerts: false,
     alertTimes: [...(options.defaultAlertTimes ?? [])],
     alertIntensity: 'default',
+    travelMinutes: null,
     notes: '',
     repeat: 'none',
     repeatInterval: '1',
@@ -213,6 +217,7 @@ export function draftFromMeeting(meeting: Meeting, options: { fallbackTimeZone: 
     customAlerts: meeting.customAlertTimes !== null,
     alertTimes: [...(meeting.customAlertTimes ?? options.defaultAlertTimes ?? [])],
     alertIntensity: meeting.alertIntensity ?? 'default',
+    travelMinutes: meeting.travelMinutes,
     notes: meeting.notes ?? '',
     repeat: rule === null ? 'none' : rule.freq,
     repeatInterval: String(rule?.interval ?? 1),
@@ -427,6 +432,7 @@ export function draftToCreateInput(draft: MeetingFormDraft): MeetingCreateInput 
     preparationTips: parseTips(draft.tipsText),
     customAlertTimes: alertTimesOf(draft),
     alertIntensity: intensityOf(draft),
+    ...(draft.travelMinutes !== null ? { travelMinutes: draft.travelMinutes } : {}),
     notes: notes === '' ? null : notes,
     recurrence: recurrenceRuleOf(draft),
   };
@@ -489,6 +495,7 @@ export function draftToPatch(meeting: Meeting, draft: MeetingFormDraft, original
   if (!same(alertTimes, meeting.customAlertTimes)) patch.customAlertTimes = alertTimes;
   const intensity = intensityOf(draft);
   if (intensity !== meeting.alertIntensity) patch.alertIntensity = intensity;
+  if (draft.travelMinutes !== meeting.travelMinutes) patch.travelMinutes = draft.travelMinutes;
   const notes = draft.notes.trim();
   const nextNotes = notes === '' ? null : notes;
   if (nextNotes !== meeting.notes) patch.notes = nextNotes;

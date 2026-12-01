@@ -98,7 +98,7 @@ export interface OutboundReader {
   openTasks(uid: string): Promise<TaskView[]>;
   task(uid: string, taskId: string): Promise<TaskView | null>;
   /** The meeting block of the chat (formatMeetingForShare), or null when it is gone. */
-  meetingBlock(uid: string, meetingId: string, language: AppLanguage): Promise<string | null>;
+  meetingBlock(uid: string, meetingId: string, language: AppLanguage, viewerZone?: string): Promise<string | null>;
   summary(uid: string, summaryId: string): Promise<SummaryView | null>;
   /** Summaries received after `afterIso`, oldest first. */
   summariesAfter(uid: string, afterIso: string, limit: number): Promise<SummaryView[]>;

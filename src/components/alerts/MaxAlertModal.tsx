@@ -31,6 +31,10 @@ export interface MaxAlertModalProps {
   onDetails: (() => void) | null;
   /** M9: the running-late sheet (the alert is resolved first; null for alerts without a meeting). */
   onRunningLate: (() => void) | null;
+  /** 1.7.1: the route in the chosen maps app (null when the meeting has no real place). */
+  onDirections: (() => void) | null;
+  /** 1.7.1: silences this occurrence's remaining reminders (null for follow-ups). */
+  onStop: (() => void) | null;
 }
 
 /** Alarm-ring pulse (scale 1 -> 1.15); stays still when the system asks for reduced motion. */
@@ -55,7 +59,7 @@ function usePulse(): Animated.Value {
 }
 
 export function MaxAlertModal(props: MaxAlertModalProps): ReactElement {
-  const { display, snoozeOptions, autoSnoozeSeconds, feedback, onAcknowledge, onSnooze, onJoin, onDetails, onRunningLate } = props;
+  const { display, snoozeOptions, autoSnoozeSeconds, feedback, onAcknowledge, onSnooze, onJoin, onDetails, onRunningLate, onDirections, onStop } = props;
   const t = useT();
   const insets = useSafeAreaInsets();
   const pulse = usePulse();
@@ -89,8 +93,9 @@ export function MaxAlertModal(props: MaxAlertModalProps): ReactElement {
     }
   }, [remaining, defaultSnooze, onSnoozeLatest]);
 
-  const heading =
-    display.phase === 'upcoming'
+  const heading = display.leaveBy
+    ? t('alerts:max.headingLeave')
+    : display.phase === 'upcoming'
       ? t('alerts:max.heading')
       : display.phase === 'now'
         ? t('alerts:max.headingNow')
@@ -154,6 +159,18 @@ export function MaxAlertModal(props: MaxAlertModalProps): ReactElement {
               </Pressable>
             ) : null}
 
+            {onDirections ? (
+              <Pressable
+                style={({ pressed }) => [styles.snoozeButton, pressed && styles.pressed]}
+                onPress={once(onDirections)}
+                accessibilityRole="button"
+                testID="alert-directions"
+              >
+                <Ionicons name="navigate-outline" size={18} color={alertMax.snoozeText} />
+                <Text style={styles.snoozeText}>{t('common:directions.button')}</Text>
+              </Pressable>
+            ) : null}
+
             <View style={styles.snoozeRow}>
               {snoozeOptions.map((minutes) => (
                 <Pressable
@@ -177,6 +194,17 @@ export function MaxAlertModal(props: MaxAlertModalProps): ReactElement {
               >
                 <Ionicons name="time-outline" size={18} color={alertMax.snoozeText} />
                 <Text style={styles.snoozeText}>{t('alerts:buttons.runningLate')}</Text>
+              </Pressable>
+            ) : null}
+
+            {onStop ? (
+              <Pressable
+                style={({ pressed }) => [styles.linkButton, pressed && styles.pressed]}
+                onPress={once(onStop)}
+                accessibilityRole="button"
+                testID="alert-stop"
+              >
+                <Text style={styles.linkText}>{t('alerts:buttons.stop')}</Text>
               </Pressable>
             ) : null}
 

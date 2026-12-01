@@ -41,7 +41,10 @@
     "followUpBody": "Capture notes, decisions and next steps with your AI assistant.",
     "body": "{{time}}",
     "bodyWithLocation": "{{time}} · {{location}}",
-    "untitled": "Meeting"
+    "untitled": "Meeting",
+    "leaveTitle": "Time to leave for {{title}}",
+    "leaveBody": "Starts {{lead}} ({{time}})",
+    "leaveBodyWithLocation": "Starts {{lead}} ({{time}}) · {{location}}"
   },
   "channels": {
     "max": {
@@ -74,7 +77,8 @@
     "open": "Open",
     "snooze_one": "Snooze {{count}} min",
     "snooze_other": "Snooze {{count}} min",
-    "assistant": "Open assistant"
+    "assistant": "Open assistant",
+    "stop": "Stop reminders"
   },
   "when": {
     "startsIn": "Starts {{lead}}",
@@ -89,12 +93,14 @@
     "headingStarted": "Your meeting has already started",
     "autoSnooze_one": "Auto-snooze in {{count}} second",
     "autoSnooze_other": "Auto-snooze in {{count}} seconds",
-    "a11yCountdown": "Alert will snooze automatically"
+    "a11yCountdown": "Alert will snooze automatically",
+    "headingLeave": "Time to leave"
   },
   "medium": {
     "heading": "Upcoming meeting",
     "pill": "{{title}} · {{when}}",
-    "a11yPill": "Meeting alert minimized. Tap to expand."
+    "a11yPill": "Meeting alert minimized. Tap to expand.",
+    "headingLeave": "Time to leave"
   },
   "light": {
     "heading": "Meeting reminder"
@@ -112,13 +118,15 @@
     "runningLate": "Running late",
     "minimize": "Minimize",
     "dismiss": "Dismiss",
-    "openAssistant": "Open assistant"
+    "openAssistant": "Open assistant",
+    "stop": "Stop reminders"
   },
   "voice": {
     "upcoming": "Attention. Your meeting {{title}} starts {{lead}}, at {{time}}.",
     "now": "Attention. Your meeting {{title}} is starting now.",
     "started": "Your meeting {{title}} has already started.",
-    "location": "Location: {{location}}."
+    "location": "Location: {{location}}.",
+    "leave": "Attention. Time to leave for {{title}}. It starts {{lead}}, at {{time}}."
   },
   "errors": {
     "snoozeFailed": "The alert could not be snoozed.",
@@ -152,7 +160,9 @@
       "at": "Briefing at {{time}}",
       "done": "Done",
       "fullScreen": "Show full screen",
-      "fullScreenHint": "At the set time, the briefing takes over the screen like a meeting alarm. Needs the full-screen permission (see Alert delivery below). Android only."
+      "fullScreenHint": "At the set time, the briefing takes over the screen like a meeting alarm. Needs the full-screen permission (see Alert delivery below). Android only.",
+      "priority": "Show it as a priority notification",
+      "priorityHint": "It can come through a Focus that allows time-sensitive notifications. You can change this in the iPhone Settings, Notifications."
     },
     "statusNotification": {
       "label": "Status notification",
@@ -173,6 +183,13 @@
       "androidDescription": "Maximum alerts can ring during Do Not Disturb only if you allow it: open the settings of the maximum alerts and turn on \"Override Do Not Disturb\".",
       "iosDescription": "To get alerts during a Focus, add Meeting Guard AI to the Focus's allowed apps in Settings > Focus.",
       "open": "Allow maximum alerts to override Do Not Disturb"
+    },
+    "travel": {
+      "label": "Leave-on-time reminder",
+      "description": "For meetings with an address: one more reminder this long before the start, so you leave on time. Each meeting can have its own travel time.",
+      "off": "Off",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   }
 }

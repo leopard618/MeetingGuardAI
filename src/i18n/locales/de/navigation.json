@@ -30,7 +30,8 @@
     "SummaryInbox": "Protokoll-Posteingang",
     "SummaryView": "Protokoll",
     "SummaryCommitments": "Zusagen",
-    "Matters": "AI executive assistant"
+    "Matters": "AI executive assistant",
+    "GoodMorning": "Ihr Tag"
   },
   "meeting": {
     "loading": "Besprechung wird geladen...",

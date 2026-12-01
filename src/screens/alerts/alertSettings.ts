@@ -3,7 +3,15 @@
  * unit-tested). The onboarding step edits the base AlertDraft; the settings screen also edits the
  * snooze length and post-meeting follow-ups. (The 12 h / 24 h clock is in Settings > Time format.)
  */
-import { DEFAULT_BRIEFING_TIME, localTimeSchema, type AlertIntensity, type Preferences, type PreferencesPatch } from '../../core/types';
+import {
+  DEFAULT_BRIEFING_TIME,
+  MAX_TRAVEL_MINUTES,
+  TRAVEL_MINUTE_OPTIONS,
+  localTimeSchema,
+  type AlertIntensity,
+  type Preferences,
+  type PreferencesPatch,
+} from '../../core/types';
 import { buildAlertPreferencesPatch, draftFromPreferences, isDraftValid, type AlertDraft } from '../onboarding/alertOptions';
 
 /** Snooze lengths offered (Preferences.snoozeMinutes, 1..60). */
@@ -20,6 +28,8 @@ export interface AlertSettingsDraft extends AlertDraft {
   briefingFullScreen: boolean;
   /** Intensity for imported calendar events; null = same as alertIntensity. */
   importedAlertIntensity: AlertIntensity | null;
+  /** 1.7.1: default travel minutes of the leave-on-time reminder; 0 = off. */
+  defaultTravelMinutes: number;
 }
 
 export function settingsDraftFromPreferences(preferences: Preferences): AlertSettingsDraft {
@@ -32,6 +42,7 @@ export function settingsDraftFromPreferences(preferences: Preferences): AlertSet
     statusNotificationEnabled: preferences.statusNotificationEnabled,
     briefingFullScreen: preferences.briefingFullScreen,
     importedAlertIntensity: preferences.importedAlertIntensity,
+    defaultTravelMinutes: preferences.defaultTravelMinutes,
   };
 }
 
@@ -53,8 +64,14 @@ export function snoozeChoices(current: number): number[] {
   return [...new Set([...SNOOZE_OPTIONS, current])].filter((value) => value >= 1 && value <= 60).sort((a, b) => a - b);
 }
 
+/** Travel-time choices to show: the offered ones plus the stored value when it is custom. */
+export function travelChoices(current: number): number[] {
+  return [...new Set([...TRAVEL_MINUTE_OPTIONS, current])].filter((value) => Number.isInteger(value) && value >= 0 && value <= MAX_TRAVEL_MINUTES).sort((a, b) => a - b);
+}
+
 export function isSettingsDraftValid(draft: AlertSettingsDraft): boolean {
   if (!isDraftValid(draft)) return false;
+  if (!Number.isInteger(draft.defaultTravelMinutes) || draft.defaultTravelMinutes < 0 || draft.defaultTravelMinutes > MAX_TRAVEL_MINUTES) return false;
   if (!Number.isInteger(draft.snoozeMinutes) || draft.snoozeMinutes < 1 || draft.snoozeMinutes > 60) return false;
   // An unparseable time would schedule nothing at all, so it must never reach the preferences.
   return localTimeSchema.safeParse(draft.briefingTime).success;
@@ -72,5 +89,6 @@ export function buildAlertSettingsPatch(preferences: Preferences, draft: AlertSe
   }
   if (draft.briefingFullScreen !== preferences.briefingFullScreen) patch.briefingFullScreen = draft.briefingFullScreen;
   if (draft.importedAlertIntensity !== preferences.importedAlertIntensity) patch.importedAlertIntensity = draft.importedAlertIntensity;
+  if (draft.defaultTravelMinutes !== preferences.defaultTravelMinutes) patch.defaultTravelMinutes = draft.defaultTravelMinutes;
   return patch;
 }

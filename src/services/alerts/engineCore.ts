@@ -72,6 +72,8 @@ import {
   snoozeActionId,
   snoozeChoices,
 } from './constants';
+// The pure address rule only (the directions barrel also carries the React hook and Linking).
+import { directionsAddress } from '../directions/directions';
 import { createCoalescingRunner } from './coalescer';
 import {
   meetingJoinUrl,
@@ -85,13 +87,15 @@ import {
   summaryFromAlertData,
 } from './content';
 import { diffNotifications, isLegacyNotification, snoozeEntries, toScheduledEntries, type ScheduledEntry } from './diff';
-import { computeAlertPlan, isAlertEligibleMeeting, meetingEndMs, occurrenceEffective } from './plan';
+import { computeAlertPlan, isAlertEligibleMeeting, leaveReminderMinutes, meetingEndMs, occurrenceEffective } from './plan';
 import {
   emptyRegistry,
   hasFired,
   isAcknowledged,
+  isStopped,
   markAcknowledged,
   markFired,
+  markStopped,
   mergeRegistries,
   parseRegistry,
   pruneRegistry,
@@ -210,6 +214,10 @@ export interface AlertEngineImpl extends AlertEngine {
   handleNotificationResponse(response: IncomingResponse, via: 'foreground' | 'background', options?: ResponseOptions): Promise<void>;
   /** Installs the foreground presentation handler (idempotent; safe at module scope). */
   installPresentationHandler(): void;
+  /** 1.7.1: silences the remaining reminders of one occurrence (meeting details, alert screens). */
+  stopReminders(meetingId: string, startAt: string, durationMinutes: number): Promise<void>;
+  /** 1.7.1: whether that occurrence was silenced on this device. */
+  isStopped(meetingId: string, startAt: string): boolean;
   /** Called after every reconcile / permission refresh (usePendingAlerts). */
   subscribeStatus(listener: () => void): Unsubscribe;
   /** [default, longer] snooze lengths in minutes. */
@@ -468,10 +476,12 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
     return [
       {
         id: NOTIFICATION_CATEGORIES.alert,
+        // Android shows at most three actions. 1.7.1: "Stop reminders" takes the place of "Open",
+        // which only repeated the tap on the notification itself.
         actions: [
-          { id: NOTIFICATION_ACTIONS.open, title: t('alerts:actions.open'), opensApp: true },
           { id: snoozeActionId(null), title: t('alerts:actions.snooze', { count: short }), opensApp: false },
           { id: snoozeActionId(long), title: t('alerts:actions.snooze', { count: long }), opensApp: false },
+          { id: NOTIFICATION_ACTIONS.stop, title: t('alerts:actions.stop'), opensApp: false },
         ],
       },
       {
@@ -592,6 +602,11 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
       language: meeting?.language ?? payload?.language ?? toBaseLanguage(i18n.getLanguage()),
       joinUrl: meeting ? meetingJoinUrl(meeting) : null,
       locationText: meeting ? safeLocationText(meeting) : null,
+      directionsTo: meeting ? directionsAddress(meeting.location) : null,
+      // The live meeting decides (its travel time may have changed); the payload covers a meeting that is gone.
+      leaveBy:
+        item.kind === 'alert' &&
+        (meeting ? item.offsetMinutes !== null && item.offsetMinutes === leaveReminderMinutes(meeting, prefs) : payload?.leaveBy === true),
       prefs: presentationPrefs(prefs),
     };
   }
@@ -927,7 +942,10 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
       const existing = toScheduledEntries(records);
       const legacyIds = records.filter((r) => isLegacyNotification(r.identifier, r.data)).map((r) => r.identifier);
 
-      const validSnoozes = prefs.alertEnabled ? snoozeEntries(existing).filter((entry) => isValidSnooze(entry, nowMs)) : [];
+      // A snooze of a stopped occurrence (1.7.1) is not kept: the diff cancels it.
+      const validSnoozes = prefs.alertEnabled
+        ? snoozeEntries(existing).filter((entry) => isValidSnooze(entry, nowMs) && !isStopped(registry, entry.data!.meetingId, entry.data!.startAt))
+        : [];
       // iOS keeps at most 64 pending requests per app and silently drops the rest. The task
       // reminders and the morning briefing share that cap, so the meeting budget shrinks by what
       // they hold (the refill reminder then covers what no longer fits).
@@ -940,6 +958,7 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
             budget: Math.max(0, ALERT_NOTIFICATION_BUDGET - validSnoozes.length - sharedPending),
             suppress: validSnoozes.map((entry) => ({ meetingId: entry.data!.meetingId, fireAt: entry.fireAt! })),
             suppressWindowMs: SNOOZE_DEDUPE_WINDOW_MS,
+            isStopped: (meetingId, startMs) => isStopped(registry, meetingId, startMs),
           })
         : EMPTY_PLAN;
 
@@ -1297,6 +1316,55 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
     if (sessionUid) requestReconcile('snooze');
   }
 
+  /**
+   * 1.7.1 "Stop reminders": silences the remaining reminders of one occurrence (meeting id + its
+   * start) until it ends. The mark is saved at once (also from the Android background task, where
+   * no session is running), the pending OS notifications and the snooze of that occurrence are
+   * cancelled, and the reconcile then plans without them (the full-screen alarms included).
+   */
+  async function stopOccurrence(meetingId: string, startAt: string, durationMinutes: number, uidHint: string | null): Promise<void> {
+    await init();
+    const startMs = Date.parse(startAt);
+    if (!Number.isFinite(startMs)) return;
+    const until = new Date(startMs + Math.max(1, durationMinutes) * MINUTE_MS).toISOString();
+    registry = markStopped(registry, meetingId, startAt, until);
+    const uid = registryUid ?? sessionUid ?? data.getActiveUid() ?? uidHint;
+    if (uid) {
+      try {
+        // Saved now, not on the debounce timer: a background task may end any moment. Without a
+        // loaded registry (headless), the stored one gets the mark merged in.
+        const base = registryUid === uid ? registry : mergeRegistries(await loadRegistry(uid), registry);
+        if (registryUid !== uid) registry = base;
+        await storage.setItem(userStorageKey(uid, USER_STORAGE.alerts), serializeRegistry(base));
+      } catch (error) {
+        log.warn('could not save the stopped reminders', error);
+      }
+    }
+    // The occurrence's pending alerts and its snooze go now; the reconcile keeps them out.
+    try {
+      const records = await notifications.getScheduled();
+      for (const record of records) {
+        const id = parseNotificationId(record.identifier);
+        if (!id || id.meetingId !== meetingId || id.kind === 'followup') continue;
+        const payload = parseAlertData(record.data);
+        if (payload !== null && Date.parse(payload.startAt) !== startMs) continue;
+        await notifications.cancel(record.identifier);
+      }
+    } catch (error) {
+      log.warn('could not cancel the stopped reminders', error);
+    }
+    for (const alert of active.filter((item) => item.meetingId === meetingId && item.kind !== 'followup' && Date.parse(item.startAt) === startMs)) {
+      removeActive(alert.key);
+      await dismissQuietly(alert.key);
+    }
+    inAppQueue = inAppQueue.filter(
+      (item) => !(item.meetingId === meetingId && item.kind !== 'followup' && item.data !== null && Date.parse(item.data.startAt) === startMs),
+    );
+    armInAppTimer();
+    log.info('reminders stopped for one meeting occurrence');
+    requestReconcile(sessionUid ? 'manual' : 'background');
+  }
+
   async function snooze(meetingId: string, minutes?: number): Promise<void> {
     await init();
     await snoozeInternal(meetingId, minutes ?? (await defaultSnoozeMinutes()), null);
@@ -1321,6 +1389,23 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
     // Any response means the user saw it: never re-show this delivery in-app.
     updateRegistry(markAcknowledged(registry, registryKey(notification.identifier, fireAt), nowDate()));
     removeActive(notification.identifier);
+
+    if (actionIdentifier === NOTIFICATION_ACTIONS.stop) {
+      const stopResponseKey = `${notification.identifier}|${notification.date}|${actionIdentifier}`;
+      try {
+        if (!(await claimResponse(stopResponseKey))) return;
+        const startAt = payload?.startAt ?? meetingCache.get(parsed.meetingId)?.startAt ?? null;
+        if (startAt === null) {
+          log.warn('stop reminders: no start time for this notification');
+          return;
+        }
+        const duration = payload?.durationMinutes ?? meetingCache.get(parsed.meetingId)?.durationMinutes ?? 60;
+        await stopOccurrence(parsed.meetingId, startAt, duration, options.uid ?? null);
+      } finally {
+        await dismissQuietly(notification.identifier);
+      }
+      return;
+    }
 
     const snoozeAction = parseSnoozeAction(actionIdentifier);
     if (!snoozeAction) {
@@ -1668,6 +1753,10 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
       if (!alert) return;
       updateRegistry(markAcknowledged(registry, regKey ?? registryKey(key, alert.firedAt), nowDate()));
       await dismissQuietly(key);
+      if (action === 'stop') {
+        await stopOccurrence(alert.meetingId, alert.startAt, alert.durationMinutes, null);
+        return;
+      }
       if (action === 'snooze') {
         const fallback = {
           summary: {
@@ -1694,6 +1783,14 @@ export function createAlertEngine(deps: AlertEngineDeps): AlertEngineImpl {
 
     handleNotificationResponse,
     installPresentationHandler,
+
+    stopReminders(meetingId, startAt, durationMinutes) {
+      return stopOccurrence(meetingId, startAt, durationMinutes, null);
+    },
+
+    isStopped(meetingId, startAt) {
+      return isStopped(registry, meetingId, startAt);
+    },
 
     subscribeStatus(listener) {
       statusListeners.add(listener);

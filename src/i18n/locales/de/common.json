@@ -78,5 +78,10 @@
     "message": "Ihre Änderungen sind nicht gespeichert. Wenn Sie den Bildschirm jetzt verlassen, gehen sie verloren.",
     "keepEditing": "Weiter bearbeiten",
     "discard": "Verwerfen"
+  },
+  "directions": {
+    "button": "Route",
+    "a11y": "Route zu {{address}}",
+    "openFailed": "Die Karten-App konnte nicht geöffnet werden."
   }
 }

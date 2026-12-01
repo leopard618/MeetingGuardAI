@@ -43,5 +43,12 @@
     "title": "Format de l'heure",
     "auto": "Auto",
     "hint": "Utilisé pour toutes les heures de l'application et de vos alertes, par exemple {{example}}."
+  },
+  "maps": {
+    "title": "Itinéraire",
+    "apple": "Apple Maps",
+    "google": "Google Maps",
+    "waze": "Waze",
+    "hint": "L'application de cartes qui s'ouvre quand vous touchez Itinéraire sur une réunion avec une adresse."
   }
 }

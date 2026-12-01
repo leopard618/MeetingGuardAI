@@ -52,7 +52,11 @@
     "occurrenceModified": "modifiée",
     "deleteMessageSeries": "Cette réunion se répète : toute la série et ses alertes seront supprimées.",
     "deleteMessageSeriesGoogle": "Cette réunion se répète : toute la série et ses alertes seront supprimées. Si la synchronisation Google Calendar est activée, la série est aussi retirée de Google Calendar et les invités sont prévenus.",
-    "debrief": "Faire le bilan de cette réunion"
+    "debrief": "Faire le bilan de cette réunion",
+    "leaveReminder_one": "Rappel pour partir : {{count}} minute avant",
+    "leaveReminder_other": "Rappel pour partir : {{count}} minutes avant",
+    "stopReminders": "Arrêter les rappels de cette réunion",
+    "remindersStopped": "Rappels arrêtés pour cette réunion."
   },
   "form": {
     "title": "Titre",
@@ -172,6 +176,15 @@
       "untilOn": "Dernier jour : {{date}}",
       "countLabel": "Nombre de fois (1-730)",
       "seriesNote": "Cette réunion se répète. Les modifications enregistrées ici s'appliquent à toute la série."
+    },
+    "travel": {
+      "label": "Temps de trajet",
+      "hint": "Un rappel pour partir ce temps avant le début.",
+      "default": "Par défaut ({{value}})",
+      "none": "Aucun",
+      "off": "désactivé",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   },
   "list": {

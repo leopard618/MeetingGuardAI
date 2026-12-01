@@ -58,6 +58,7 @@ import {
   SummaryViewScreen,
   SummaryCommitmentsScreen,
   MattersScreen,
+  GoodMorningScreen,
 } from './screens';
 import { MainSidebar, SidebarProvider, useSidebar } from './sidebar';
 import { PreferencesErrorScreen, SplashScreen } from './StatusScreens';
@@ -128,6 +129,7 @@ function MainGroup(): ReactElement {
               <Stack.Screen name="SummaryView" component={SummaryViewScreen} />
               <Stack.Screen name="SummaryCommitments" component={SummaryCommitmentsScreen} />
               <Stack.Screen name="Matters" component={MattersScreen} />
+              <Stack.Screen name="GoodMorning" component={GoodMorningScreen} />
             </Stack.Navigator>
         <AssistantFab hidden={currentRouteName === 'AIChat'} />
       </View>

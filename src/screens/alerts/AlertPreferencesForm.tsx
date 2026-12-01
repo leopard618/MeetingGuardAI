@@ -30,9 +30,10 @@ import {
   type AlertDraft,
 } from '../onboarding/alertOptions';
 import { Section } from '../shared/Section';
+import { useFormatters } from '../shared/useFormatters';
 import type { AlertPermissionState, AlertSample } from './alertHooks';
 import { useFullScreenAlarmStatus, useOpenSystemSettings } from './alertHooks';
-import { briefingTimeToDate, snoozeChoices, type AlertSettingsDraft } from './alertSettings';
+import { briefingTimeToDate, snoozeChoices, travelChoices, type AlertSettingsDraft } from './alertSettings';
 
 export interface AlertPreferencesFormProps<D extends AlertDraft> {
   draft: D;
@@ -179,6 +180,8 @@ export function AlertExtraSettings({
   const t = useT();
   const { colors } = useAppTheme();
   const [pickingTime, setPickingTime] = useState(false);
+  // 1.7.1: the stored "HH:mm" is shown in the user's clock (12 h or 24 h), like every other time.
+  const fmt = useFormatters();
 
   function onTimePicked(event: DateTimePickerEvent, value?: Date): void {
     // Android closes the dialog itself and fires once; iOS keeps the picker inline.
@@ -215,6 +218,32 @@ export function AlertExtraSettings({
         />
       </Section>
 
+      {/* 1.7.1: the leave-on-time reminder (meetings at a real address only). */}
+      <Section title={t('alerts:settings.travel.label')}>
+        <Text variant="bodyMedium" style={{ color: colors.onSurfaceVariant }}>
+          {t('alerts:settings.travel.description')}
+        </Text>
+        <View style={styles.chips}>
+          {travelChoices(draft.defaultTravelMinutes).map((minutes) => {
+            const selected = draft.defaultTravelMinutes === minutes;
+            return (
+              <Chip
+                key={minutes}
+                selected={selected}
+                showSelectedCheck
+                mode={selected ? 'flat' : 'outlined'}
+                style={styles.chip}
+                onPress={() => onChange({ defaultTravelMinutes: minutes })}
+                accessibilityState={{ selected }}
+                testID={`alerts-travel-${minutes}`}
+              >
+                {minutes === 0 ? t('alerts:settings.travel.off') : t('alerts:settings.travel.minutes', { count: minutes })}
+              </Chip>
+            );
+          })}
+        </View>
+      </Section>
+
       <Section title={t('alerts:settings.followUp.label')}>
         <View style={styles.switchRow}>
           <Text variant="bodyMedium" style={[styles.flex, { color: colors.onSurfaceVariant }]}>
@@ -243,7 +272,7 @@ export function AlertExtraSettings({
         {draft.briefingEnabled ? (
           <View>
             <Button mode="outlined" onPress={() => setPickingTime(true)} testID="alerts-briefing-time">
-              {t('alerts:settings.briefing.at', { time: draft.briefingTime })}
+              {t('alerts:settings.briefing.at', { time: fmt.time(briefingTimeToDate(draft.briefingTime)) })}
             </Button>
             {pickingTime ? (
               <DateTimePicker
@@ -259,22 +288,24 @@ export function AlertExtraSettings({
                 {t('alerts:settings.briefing.done')}
               </Button>
             ) : null}
-            {Platform.OS === 'android' && fullScreenAlarm.isAvailable() ? (
+            {/* Android: full-screen like an alarm. 1.7.1 iPhone: the same switch makes it a priority
+                (time-sensitive) notification; iOS has no full-screen takeover. */}
+            {(Platform.OS === 'android' && fullScreenAlarm.isAvailable()) || Platform.OS === 'ios' ? (
               <View>
                 <View style={styles.switchRow}>
                   <Text variant="bodyMedium" style={[styles.flex, { color: colors.onSurfaceVariant }]}>
-                    {t('alerts:settings.briefing.fullScreen')}
+                    {t(Platform.OS === 'ios' ? 'alerts:settings.briefing.priority' : 'alerts:settings.briefing.fullScreen')}
                   </Text>
                   <Switch
                     value={draft.briefingFullScreen}
                     onValueChange={(value) => onChange({ briefingFullScreen: value })}
-                    accessibilityLabel={t('alerts:settings.briefing.fullScreen')}
+                    accessibilityLabel={t(Platform.OS === 'ios' ? 'alerts:settings.briefing.priority' : 'alerts:settings.briefing.fullScreen')}
                     testID="alerts-briefing-fullscreen"
                   />
                 </View>
                 {draft.briefingFullScreen ? (
                   <HelperText type="info" visible>
-                    {t('alerts:settings.briefing.fullScreenHint')}
+                    {t(Platform.OS === 'ios' ? 'alerts:settings.briefing.priorityHint' : 'alerts:settings.briefing.fullScreenHint')}
                   </HelperText>
                 ) : null}
               </View>

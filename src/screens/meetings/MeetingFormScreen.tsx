@@ -32,13 +32,14 @@ import type { RootStackParamList } from '../../core/contracts';
 import { errorMessageKey, toAppError } from '../../core/errors';
 import { createLogger } from '../../core/logger';
 import { getDeviceTimeZone } from '../../core/time';
-import { effectiveAlertIntensity, type Meeting, type MeetingPatch } from '../../core/types';
+import { TRAVEL_MINUTE_OPTIONS, effectiveAlertIntensity, type Meeting, type MeetingPatch } from '../../core/types';
 import { i18n, useT } from '../../i18n';
 import { recurrenceSummary } from '../../services/ai/recurrenceText';
 import { attachmentService } from '../../services/attachments';
 import { useAuth } from '../../services/auth';
 import { useCalendarStatus, useInvitationsChoice, type InvitationCalendar } from '../../services/calendar';
 import { meetingRepository, useMeeting, useMeetings, usePreferences } from '../../services/data';
+import { directionsAddress } from '../../services/directions';
 import { useZoomStatus, zoomService } from '../../services/zoom';
 import { guestLinkUrl, guestService, hasGuestLink, newMeetingId, withGuestLink } from '../../services/guests';
 import { addErrorMessage, showAddResult } from '../attachments/attachmentMessages';
@@ -895,6 +896,47 @@ function MeetingForm({
             </Chip>
           ))}
         </View>
+        {/* 1.7.1: the leave-on-time reminder, only for a place the Directions button can route to. */}
+        {(draft.locationType === 'physical' || draft.locationType === 'hybrid') &&
+        directionsAddress({ type: draft.locationType, address: draft.address }) !== null ? (
+          <>
+            <Text variant="titleSmall" style={styles.subheading}>
+              {t('meetings:form.travel.label')}
+            </Text>
+            <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
+              {t('meetings:form.travel.hint')}
+            </Text>
+            <View style={styles.chips}>
+              {[null, ...TRAVEL_MINUTE_OPTIONS].map((minutes) => {
+                const selected = draft.travelMinutes === minutes;
+                const label =
+                  minutes === null
+                    ? t('meetings:form.travel.default', {
+                        value:
+                          preferences.defaultTravelMinutes > 0
+                            ? t('meetings:form.travel.minutes', { count: preferences.defaultTravelMinutes })
+                            : t('meetings:form.travel.off'),
+                      })
+                    : minutes === 0
+                      ? t('meetings:form.travel.none')
+                      : t('meetings:form.travel.minutes', { count: minutes });
+                return (
+                  <Chip
+                    key={minutes ?? 'default'}
+                    selected={selected}
+                    mode={selected ? 'flat' : 'outlined'}
+                    style={styles.chip}
+                    onPress={() => change({ travelMinutes: minutes })}
+                    accessibilityState={{ selected }}
+                    testID={`meeting-form-travel-${minutes ?? 'default'}`}
+                  >
+                    {label}
+                  </Chip>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
       </Section>
 
       <Section title={t('meetings:form.notes')}>

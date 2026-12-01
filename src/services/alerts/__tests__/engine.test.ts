@@ -296,9 +296,10 @@ describe('alert engine reconcile (mocked expo-notifications)', () => {
     expect(requestOf('mg:m1:followup').content).toMatchObject({ categoryIdentifier: 'mg-followup' });
 
     expect(os.categories.get('mg-alert')?.map((action) => [action.identifier, action.buttonTitle])).toEqual([
-      ['mg-open', 'Open'],
+      // 1.7.1: Android shows three actions; "Stop reminders" replaced "Open" (the tap opens it).
       ['mg-snooze', 'Snooze 5 min'],
       ['mg-snooze-10', 'Snooze 10 min'],
+      ['mg-stop', 'Stop reminders'],
     ]);
     expect(os.categories.get('mg-followup')?.map((action) => action.identifier)).toEqual(['mg-assistant']);
     expect((await engine.getStatus()).lastReconcileError).toBeNull();
@@ -785,5 +786,52 @@ describe('review fixes', () => {
     const h = setup();
     await h.engine.openAlarmChannelSettings();
     expect(h.settings.openChannelSettings).toHaveBeenCalledWith('mg-alert-max-v2');
+  });
+});
+
+describe('stop reminders (1.7.1)', () => {
+  const meeting = () => makeMeeting('m1', minutesFrom(NOW, 30), { title: 'Weekly sync' });
+
+  it('cancels the remaining alerts of the occurrence, keeps the follow-up, and stays stopped after a restart', async () => {
+    const store = new Map<string, string>();
+    const { engine } = setup({ meetings: [meeting()], store });
+    await engine.startSession('user-1');
+    expect(scheduledIds()).toEqual(['mg:m1:0', 'mg:m1:15', 'mg:m1:5', 'mg:m1:followup']);
+
+    await engine.stopReminders('m1', minutesFrom(NOW, 30), 60);
+    await flush();
+    expect(scheduledIds()).toEqual(['mg:m1:followup']);
+    expect(engine.isStopped('m1', minutesFrom(NOW, 30))).toBe(true);
+
+    // A new runtime (app restart) reads the saved mark and plans without those alerts.
+    const restarted = setup({ meetings: [meeting()], store });
+    await restarted.engine.startSession('user-1');
+    expect(scheduledIds()).toEqual(['mg:m1:followup']);
+  });
+
+  it('rings again when the meeting moves to another time', async () => {
+    const { engine, data } = setup({ meetings: [meeting()] });
+    await engine.startSession('user-1');
+    await engine.stopReminders('m1', minutesFrom(NOW, 30), 60);
+    data.meetings = [makeMeeting('m1', minutesFrom(NOW, 90), { title: 'Weekly sync' })];
+    await engine.reconcile('meetings_changed');
+    expect(scheduledIds()).toEqual(['mg:m1:0', 'mg:m1:15', 'mg:m1:5', 'mg:m1:followup']);
+  });
+
+  it('stops from the notification action with no session running (Android background task)', async () => {
+    const store = new Map<string, string>();
+    const { engine } = setup({ meetings: [meeting()], store });
+    await engine.startSession('user-1');
+    const raw = { actionIdentifier: 'mg-stop', notification: deliveredNotification('mg:m1:15', Date.parse(minutesFrom(NOW, 15))) };
+
+    const headless = setup({ meetings: [meeting()], store });
+    await headless.engine.handleNotificationResponse(toIncomingResponse(raw)!, 'background', { uid: 'user-1' });
+    await flush();
+    expect(scheduledIds()).toEqual(['mg:m1:followup']);
+    expect(Notifications.dismissNotificationAsync).toHaveBeenCalledWith('mg:m1:15');
+
+    const relaunched = setup({ meetings: [meeting()], store });
+    await relaunched.engine.startSession('user-1');
+    expect(scheduledIds()).toEqual(['mg:m1:followup']);
   });
 });

@@ -4,7 +4,7 @@
  */
 import { MAX_BUTTON_TITLE_CHARS, MAX_INTERACTIVE_BODY_CHARS } from '../../src/whatsapp/send';
 import { APP_LANGUAGES } from '../../src/shared/aiContract';
-import { BOT_STRINGS, SUMMARY_BOT_STRINGS, bilingual, botStrings, formatConfirmPrompt, formatMeetingSummary, summaryBotStrings } from '../../src/whatsapp/messages';
+import { BOT_STRINGS, SUMMARY_BOT_STRINGS, bilingual, botStrings, formatConfirmPrompt, formatMeetingSummary, summaryBotStrings, zoneLabel } from '../../src/whatsapp/messages';
 import { isSummaryTrigger } from '../../src/whatsapp/summaryRoute';
 
 // Built from code points so this file itself contains none of the banned characters
@@ -131,16 +131,26 @@ describe('formatting', () => {
   it('formats a forwardable meeting summary (EN and ES)', () => {
     const en = formatMeetingSummary('en', meeting);
     expect(en).toContain('*Design review*');
-    expect(en).toContain('When: 2026-10-06 14:30 (Europe/Madrid)');
+    // 1.7.1: a readable date and the zone's city, not "2026-10-06 14:30 (Europe/Madrid)".
+    expect(en).toContain('When: Tue, Oct 6, 14:30 (Madrid)');
     expect(en).toContain('Duration: 45 min');
     expect(en).toContain('Where: https://zoom.us/j/123');
     const es = formatMeetingSummary('es', meeting);
-    expect(es).toContain('Cuándo: 2026-10-06 14:30 (Europe/Madrid)');
+    expect(es).toContain('Cuándo: mar 6 oct, 14:30 (Madrid)');
+  });
+
+  it('labels zones readably and leaves the zone out when the reader is in it (1.7.1)', () => {
+    expect(zoneLabel('Europe/Madrid')).toBe('Madrid');
+    expect(zoneLabel('America/Argentina/Buenos_Aires')).toBe('Buenos Aires');
+    expect(zoneLabel('Etc/UTC')).toBe('UTC');
+    expect(zoneLabel('UTC')).toBe('UTC');
+    expect(formatMeetingSummary('en', { ...meeting, time: '09:05', showZone: false })).toContain('When: Tue, Oct 6, 9:05\n');
+    expect(formatMeetingSummary('pt', meeting)).toContain('ter, 6 de out, 14:30 (Madrid)');
   });
 
   it('marks all-day meetings and omits a missing place', () => {
     const text = formatMeetingSummary('en', { ...meeting, time: null, place: null });
-    expect(text).toContain('2026-10-06 (all day)');
+    expect(text).toContain('Tue, Oct 6 (all day)');
     expect(text).not.toContain('Where:');
   });
 

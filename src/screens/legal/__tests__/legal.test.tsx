@@ -66,10 +66,10 @@ describe('legal content', () => {
     expect(privacy).toContain('Limited Use');
     expect(privacy).toContain('OpenAI');
     expect(privacy).toContain('Firebase');
-    expect(privacy).toContain('Settings → Account → Delete account');
+    expect(privacy).toContain('Settings > Account > Delete account');
     expect(privacy).toContain('children under 16');
     const privacyEs = JSON.stringify(sectionsOf('es', 'privacy'));
-    expect(privacyEs).toContain('Ajustes → Cuenta → Eliminar cuenta');
+    expect(privacyEs).toContain('Ajustes > Cuenta > Eliminar cuenta');
     expect(privacyEs).toContain('Limited Use');
   });
 
@@ -179,7 +179,7 @@ describe('legal screens', () => {
 
   it('renders the privacy policy with the localized date', async () => {
     await renderWith('Privacy', PrivacyScreen);
-    expect(screen.getByText('Last updated: November 18th, 2026')).toBeTruthy();
+    expect(screen.getByText('Last updated: November 23rd, 2026')).toBeTruthy();
     expect(screen.getByText('Who is responsible for your data')).toBeTruthy();
     expect(screen.getByTestId('legal-privacy')).toBeTruthy();
   });

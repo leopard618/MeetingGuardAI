@@ -118,5 +118,16 @@
     "overdue": "Überfällig",
     "today": "Heute",
     "viewAll": "Alle Aufgaben anzeigen"
+  },
+  "goodMorning": {
+    "meetings_one": "Sie haben heute 1 Besprechung ({{time}}).",
+    "meetings_other": "Sie haben heute {{count}} Besprechungen. Die erste: {{time}}.",
+    "allDayOnly_one": "Sie haben heute 1 ganztägigen Termin.",
+    "allDayOnly_other": "Sie haben heute {{count}} ganztägige Termine.",
+    "noMeetings": "Heute keine Besprechungen.",
+    "assistant_one": "Der KI-Assistent braucht Sie für 1 Sache.",
+    "assistant_other": "Der KI-Assistent braucht Sie für {{count}} Sachen.",
+    "openAssistant": "Assistent öffnen",
+    "goToDay": "Zu meinem Tag"
   }
 }

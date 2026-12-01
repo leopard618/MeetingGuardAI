@@ -41,7 +41,10 @@
     "followUpBody": "Registre notas, decisões e próximos passos com seu assistente de IA.",
     "body": "{{time}}",
     "bodyWithLocation": "{{time}} · {{location}}",
-    "untitled": "Reunião"
+    "untitled": "Reunião",
+    "leaveTitle": "Hora de sair para {{title}}",
+    "leaveBody": "Começa {{lead}} ({{time}})",
+    "leaveBodyWithLocation": "Começa {{lead}} ({{time}}) · {{location}}"
   },
   "channels": {
     "max": {
@@ -74,7 +77,8 @@
     "open": "Abrir",
     "snooze_one": "Adiar {{count}} min",
     "snooze_other": "Adiar {{count}} min",
-    "assistant": "Abrir assistente"
+    "assistant": "Abrir assistente",
+    "stop": "Parar lembretes"
   },
   "when": {
     "startsIn": "Começa {{lead}}",
@@ -89,12 +93,14 @@
     "headingStarted": "Sua reunião já começou",
     "autoSnooze_one": "Adiamento automático em {{count}} segundo",
     "autoSnooze_other": "Adiamento automático em {{count}} segundos",
-    "a11yCountdown": "O alerta será adiado automaticamente"
+    "a11yCountdown": "O alerta será adiado automaticamente",
+    "headingLeave": "Hora de sair"
   },
   "medium": {
     "heading": "Próxima reunião",
     "pill": "{{title}} · {{when}}",
-    "a11yPill": "Alerta de reunião minimizado. Toque para expandir."
+    "a11yPill": "Alerta de reunião minimizado. Toque para expandir.",
+    "headingLeave": "Hora de sair"
   },
   "light": {
     "heading": "Lembrete de reunião"
@@ -112,13 +118,15 @@
     "runningLate": "Vou me atrasar",
     "minimize": "Minimizar",
     "dismiss": "Dispensar",
-    "openAssistant": "Abrir assistente"
+    "openAssistant": "Abrir assistente",
+    "stop": "Parar lembretes"
   },
   "voice": {
     "upcoming": "Atenção. Sua reunião {{title}} começa {{lead}}, às {{time}}.",
     "now": "Atenção. Sua reunião {{title}} está começando agora.",
     "started": "Sua reunião {{title}} já começou.",
-    "location": "Local: {{location}}."
+    "location": "Local: {{location}}.",
+    "leave": "Atenção. Hora de sair para {{title}}. Começa {{lead}}, às {{time}}."
   },
   "errors": {
     "snoozeFailed": "Não foi possível adiar o alerta.",
@@ -152,7 +160,9 @@
       "at": "Resumo às {{time}}",
       "done": "Concluído",
       "fullScreen": "Mostrar em tela cheia",
-      "fullScreenHint": "No horário definido, o resumo ocupa a tela como um alarme de reunião. Requer a permissão de tela cheia (veja Entrega de alertas abaixo). Somente Android."
+      "fullScreenHint": "No horário definido, o resumo ocupa a tela como um alarme de reunião. Requer a permissão de tela cheia (veja Entrega de alertas abaixo). Somente Android.",
+      "priority": "Mostrar como notificação prioritária",
+      "priorityHint": "Pode chegar durante um Foco que permita notificações sensíveis ao tempo. Você pode mudar isso nos Ajustes do iPhone, Notificações."
     },
     "statusNotification": {
       "label": "Notificação de status",
@@ -173,6 +183,13 @@
       "androidDescription": "Os alertas máximos só podem tocar durante o Não perturbe se você permitir: abra as configurações dos alertas máximos e ative \"Ignorar Não perturbe\".",
       "iosDescription": "Para receber alertas durante um Foco, adicione o Meeting Guard AI aos apps permitidos do Foco em Ajustes > Foco.",
       "open": "Permitir que os alertas máximos ignorem o Não perturbe"
+    },
+    "travel": {
+      "label": "Lembrete para sair na hora",
+      "description": "Para reuniões com endereço: mais um lembrete com esta antecedência, para você sair na hora. Cada reunião pode ter seu próprio tempo de deslocamento.",
+      "off": "Desativado",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   }
 }

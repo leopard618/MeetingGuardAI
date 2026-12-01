@@ -30,7 +30,8 @@
     "SummaryInbox": "Summary inbox",
     "SummaryView": "Summary",
     "SummaryCommitments": "Commitments",
-    "Matters": "AI executive assistant"
+    "Matters": "AI executive assistant",
+    "GoodMorning": "Your day"
   },
   "meeting": {
     "loading": "Loading meeting...",

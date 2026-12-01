@@ -3,6 +3,7 @@
 exports[`bot strings EN snapshot 1`] = `
 {
   "actionUnsupported": "I cannot make that change from WhatsApp yet. Please use the app for it.",
+  "actionsClosed": "That proposal is already closed. Ask me again if you need anything else.",
   "actionsExpired": "That proposal expired. Ask me again and I will prepare it once more.",
   "buttons": {
     "cancel": "Cancel",
@@ -38,6 +39,7 @@ exports[`bot strings EN snapshot 1`] = `
 exports[`bot strings ES snapshot 1`] = `
 {
   "actionUnsupported": "Todavía no puedo hacer ese cambio desde WhatsApp. Usa la app para hacerlo.",
+  "actionsClosed": "Esa propuesta ya está cerrada. Pídeme otra cosa si la necesitas.",
   "actionsExpired": "Esa propuesta expiró. Pídemelo otra vez y la preparo de nuevo.",
   "buttons": {
     "cancel": "Cancelar",

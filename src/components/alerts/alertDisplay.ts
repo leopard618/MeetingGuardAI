@@ -20,6 +20,8 @@ export interface AlertDisplayInput {
   joinUrl: string | null;
   /** Meeting language (informational; the voice follows the UI language). */
   language: Language;
+  /** 1.7.1: the leave-on-time reminder ("Time to leave"). */
+  leaveBy?: boolean;
 }
 
 export interface AlertDisplayDeps {
@@ -44,6 +46,8 @@ export interface AlertDisplayModel {
   joinUrl: string | null;
   voiceText: string;
   voiceLanguage: AppLanguage;
+  /** 1.7.1: the leave-on-time reminder, before the start (the heading says "Time to leave"). */
+  leaveBy: boolean;
 }
 
 const NO_ESCAPE = { interpolation: { escapeValue: false } } as const;
@@ -79,8 +83,10 @@ export function buildAlertDisplay(input: AlertDisplayInput, deps: AlertDisplayDe
   const voiceLanguage = deps.uiLanguage;
   const tv: TranslateFn = (key, options) => t(key, { ...options, lng: voiceLanguage });
   const voiceTime = deps.formatTime(input.startAt, { language: voiceLanguage, use24Hour: deps.use24Hour });
-  let voiceText =
-    phase === 'upcoming'
+  const leaveBy = input.leaveBy === true && phase === 'upcoming';
+  let voiceText = leaveBy
+    ? tv('alerts:voice.leave', { title, lead: leadText(minutes, tv), time: voiceTime, ...NO_ESCAPE })
+    : phase === 'upcoming'
       ? tv('alerts:voice.upcoming', { title, lead: leadText(minutes, tv), time: voiceTime, ...NO_ESCAPE })
       : phase === 'now'
         ? tv('alerts:voice.now', { title, ...NO_ESCAPE })
@@ -97,5 +103,6 @@ export function buildAlertDisplay(input: AlertDisplayInput, deps: AlertDisplayDe
     joinUrl: input.joinUrl,
     voiceText,
     voiceLanguage,
+    leaveBy,
   };
 }

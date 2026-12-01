@@ -32,7 +32,9 @@ block. In live mode (after Meta approves the templates) repeat C3 to C7 without 
    (pilot)" shows for summaries pilot users only.
 2. Turn on Daily agenda. Expected: the welcome message arrives in WhatsApp naming the agenda and
    how to STOP.
-3. Turn it off and on again: no second welcome.
+3. Turn on a second switch, then turn it off and on again while Daily agenda stays on: no second
+   welcome. Turning every switch off and then one on again is a new opt-in: the welcome comes again
+   (by design, so the user sees what is on now).
 
 ## C3. Daily agenda
 

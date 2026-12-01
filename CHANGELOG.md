@@ -3,6 +3,69 @@
 All notable changes to Meeting Guard AI. Versions follow `version` in `app.config.js`. That value is
 also the OTA runtime version.
 
+## [1.7.1] - Unreleased (app update, branch `dev_dusko`)
+
+### Added
+
+- **Directions** (December 1): a Directions button on the meeting details, on the dashboard's
+  next-meeting card (meetings without a join link) and on the Medium and Maximum alerts. It opens
+  the route preview to the meeting address in Apple Maps, Google Maps or Waze (Settings >
+  Directions, per device; Apple Maps only on iPhone, the default there, Google Maps the default on
+  Android), so the maps app shows the travel time with live traffic. No location permission. It
+  is hidden for a meeting without an address, a virtual meeting, a link, or a conference label
+  such as "Microsoft Teams Meeting" (the calendar import keeps those as addresses). From an
+  alert it stops the alarm, like Join. Texts in en, es, pt, fr and de.
+- **Leave-on-time reminder** (December 1): for a meeting at a real address (the Directions
+  rule), one more alert at start minus the travel time, titled "Time to leave for ..." with the
+  lead, start time and address; the in-app Medium and Maximum alerts and the voice say "Time to
+  leave". The travel time is the meeting's own (meeting form, Alerts section, shown only for a
+  real address: Default, None, 10 to 120 minutes), else the default in Settings > Alerts
+  (Off by default). It is an ordinary alert offset of the existing engine, so it moves with the
+  meeting and goes away when the meeting is cancelled, deleted or loses its address; an alert
+  time equal to the travel time becomes that one reminder. New fields `travelMinutes` on the
+  meeting (stored sparsely: absent while it uses the default) and `defaultTravelMinutes` on the
+  preferences, both 0 to 240, allowed and validated by firestore.rules (deploy the rules from v2
+  BEFORE the 1.7.1 store release; until then a chosen travel time waits in the outbox).
+- **Stop reminders** (December 1): silences the remaining reminders of one meeting occurrence
+  (the post-meeting follow-up stays). On the Maximum alert, the Medium banner, the notification
+  (a "Stop reminders" action, which takes the place of "Open": Android shows three actions and
+  the tap already opens the meeting) and the meeting details (for the next occurrence that has not
+  started). The mark is saved on the device in the alert registry, keyed by meeting and start
+  time, so it survives a restart and also works from the Android background task with the app
+  closed; it expires when the meeting ends, and a meeting moved to another time rings again. The
+  occurrence's pending notifications, its snooze and its full-screen alarms are cancelled. No
+  server or rules change. Texts in en, es, pt, fr and de.
+- **Good morning screen** (December 1): the daily briefing now opens a live summary of the day
+  (route GoodMorning, link meetingguardai://good-morning), from the notification tap on both
+  platforms and from the Android full-screen briefing (which used to open the app's home). It
+  greets by first name with today's date, says how many meetings there are and when the first
+  starts, lists today's timeline (the dashboard's rows) and the tasks due or overdue (the
+  dashboard's tasks card), shows the executive assistant's row when the briefing had its line
+  (the count travels in the link; this replaces the A5 jump straight to the assistant), and "Go to
+  my day" opens the dashboard. Computed now, so it is right even when the scheduled briefing
+  text has gone stale.
+- **Priority briefing on iPhone** (December 1): the Settings > Alerts switch that shows the
+  briefing full-screen on Android now also appears on iPhone as "Show it as a priority
+  notification": the briefing is then time-sensitive (it can come through a Focus that allows
+  time-sensitive notifications). Same preference (briefingFullScreen), so no rules change.
+
+### Fixed
+
+- **Legal pages** (December 1): "Last updated" now says November 23, 2026, the last change to the
+  texts (it still said November 18), and the menu paths read "Settings > Account > Delete
+  account" like the rest of the app, instead of with arrow characters. All five languages.
+- **Briefing time in 12-hour format** (December 1): the Settings > Alerts briefing time button
+  showed the raw 24-hour value ("Daily at 16:30"); it now follows the time format setting.
+- **WhatsApp, a tap on a closed proposal** (December 1): tapping Confirm or Cancel on a proposal
+  that was already applied, cancelled or replaced said "That proposal expired"; it now says
+  "That proposal is already closed" (five languages). A proposal that really timed out still
+  says expired. Server (whatsappWebhook).
+- **WhatsApp "See my day" times** (December 1): each meeting showed "2026-11-26 16:40
+  (Etc/UTC)"; it now shows "Thu, Nov 26, 16:40" in the user's zone. A shared meeting block keeps
+  its zone, as a city ("Tue, Oct 6, 16:00 (Madrid)"). Server (whatsappWebhook, where the taps are handled).
+- **TEST-GUIDE-STAGE3 C2.3** described a second opt-in as sending no welcome; it now matches the
+  design (all switches off, then one on, is a new opt-in and welcomes again).
+
 ## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
 
 ### Added

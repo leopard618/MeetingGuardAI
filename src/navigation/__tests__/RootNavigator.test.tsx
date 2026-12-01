@@ -80,6 +80,8 @@ jest.mock('../../screens/meetings/list/MeetingsListScreen', () => ({ MeetingsLis
 jest.mock('../../screens/calendar/CalendarScreen', () => ({ CalendarScreen: mockScreen('Calendar').default }));
 jest.mock('../../screens/notes/NotesScreen', () => ({ NotesScreen: mockScreen('Notes').default }));
 jest.mock('../../screens/attachments/MeetingAttachmentsSection', () => ({ MeetingAttachmentsSection: () => null }));
+// The real meeting details read the alert engine (1.7.1 Stop reminders); expo-notifications is not loaded here.
+jest.mock('../../services/alerts', () => ({ alertEngine: { isStopped: () => false, stopReminders: jest.fn() } }));
 jest.mock('../../screens/settings/SettingsScreen', () => ({ SettingsScreen: mockScreen('Settings').default }));
 jest.mock('../../screens/settings/WhatsAppConnectScreen', () => ({ WhatsAppConnectScreen: mockScreen('WhatsAppConnect').default }));
 // M10: the summary screens, and the section the real MeetingDetails screen renders.
@@ -189,6 +191,7 @@ const MEETING: Meeting = {
   preparationTips: [],
   customAlertTimes: null,
   alertIntensity: null,
+  travelMinutes: null,
   notes: null,
   status: 'scheduled',
   external: {

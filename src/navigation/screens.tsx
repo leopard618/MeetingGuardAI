@@ -36,6 +36,7 @@ import { SummaryInboxScreen as SummaryInbox } from '../screens/summaries/Summary
 import { SummaryViewScreen as SummaryView } from '../screens/summaries/SummaryViewScreen';
 import { SummaryCommitmentsScreen as SummaryCommitments } from '../screens/summaries/SummaryCommitmentsScreen';
 import { MattersScreen as Matters } from '../screens/matters/MattersScreen';
+import { GoodMorningScreen as GoodMorning } from '../screens/home/GoodMorningScreen';
 
 // ---- Main group --------------------------------------------------------------------------------
 
@@ -64,6 +65,7 @@ export const SummaryViewScreen = SummaryView;
 // M11: summaries become commitments (docs/v2/M11-DESIGN.md section 3).
 export const SummaryCommitmentsScreen = SummaryCommitments;
 export const MattersScreen = Matters;
+export const GoodMorningScreen = GoodMorning;
 
 // ---- Meetings: live meeting from `meetingId` -----------------------------------------------------
 

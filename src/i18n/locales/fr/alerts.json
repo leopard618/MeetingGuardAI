@@ -41,7 +41,10 @@
     "followUpBody": "Consignez notes, décisions et prochaines étapes avec votre assistant IA.",
     "body": "{{time}}",
     "bodyWithLocation": "{{time}} · {{location}}",
-    "untitled": "Réunion"
+    "untitled": "Réunion",
+    "leaveTitle": "Il est temps de partir pour {{title}}",
+    "leaveBody": "Début {{lead}} ({{time}})",
+    "leaveBodyWithLocation": "Début {{lead}} ({{time}}) · {{location}}"
   },
   "channels": {
     "max": {
@@ -74,7 +77,8 @@
     "open": "Ouvrir",
     "snooze_one": "Reporter {{count}} min",
     "snooze_other": "Reporter {{count}} min",
-    "assistant": "Ouvrir l'assistant"
+    "assistant": "Ouvrir l'assistant",
+    "stop": "Arrêter les rappels"
   },
   "when": {
     "startsIn": "Commence {{lead}}",
@@ -89,12 +93,14 @@
     "headingStarted": "Votre réunion a déjà commencé",
     "autoSnooze_one": "Report automatique dans {{count}} seconde",
     "autoSnooze_other": "Report automatique dans {{count}} secondes",
-    "a11yCountdown": "L'alerte sera reportée automatiquement"
+    "a11yCountdown": "L'alerte sera reportée automatiquement",
+    "headingLeave": "Il est temps de partir"
   },
   "medium": {
     "heading": "Réunion à venir",
     "pill": "{{title}} · {{when}}",
-    "a11yPill": "Alerte de réunion réduite. Touchez pour l'agrandir."
+    "a11yPill": "Alerte de réunion réduite. Touchez pour l'agrandir.",
+    "headingLeave": "Il est temps de partir"
   },
   "light": {
     "heading": "Rappel de réunion"
@@ -112,13 +118,15 @@
     "runningLate": "Je suis en retard",
     "minimize": "Réduire",
     "dismiss": "Ignorer",
-    "openAssistant": "Ouvrir l'assistant"
+    "openAssistant": "Ouvrir l'assistant",
+    "stop": "Arrêter les rappels"
   },
   "voice": {
     "upcoming": "Attention. Votre réunion {{title}} commence {{lead}}, à {{time}}.",
     "now": "Attention. Votre réunion {{title}} commence maintenant.",
     "started": "Votre réunion {{title}} a déjà commencé.",
-    "location": "Lieu : {{location}}."
+    "location": "Lieu : {{location}}.",
+    "leave": "Attention. Il est temps de partir pour {{title}}. Début {{lead}}, à {{time}}."
   },
   "errors": {
     "snoozeFailed": "L'alerte n'a pas pu être reportée.",
@@ -152,7 +160,9 @@
       "at": "Briefing à {{time}}",
       "done": "OK",
       "fullScreen": "Afficher en plein écran",
-      "fullScreenHint": "À l'heure choisie, le briefing occupe tout l'écran comme une alarme de réunion. Nécessite l'autorisation plein écran (voir Envoi des alertes ci-dessous). Android uniquement."
+      "fullScreenHint": "À l'heure choisie, le briefing occupe tout l'écran comme une alarme de réunion. Nécessite l'autorisation plein écran (voir Envoi des alertes ci-dessous). Android uniquement.",
+      "priority": "Afficher comme notification prioritaire",
+      "priorityHint": "Elle peut passer pendant un mode Concentration qui autorise les notifications urgentes. Vous pouvez le modifier dans Réglages de l'iPhone, Notifications."
     },
     "statusNotification": {
       "label": "Notification de statut",
@@ -173,6 +183,13 @@
       "androidDescription": "Les alertes maximales ne peuvent sonner en mode Ne pas déranger que si vous l'autorisez : ouvrez les paramètres des alertes maximales et activez \"Ignorer le mode Ne pas déranger\".",
       "iosDescription": "Pour recevoir les alertes pendant un mode de concentration, ajoutez Meeting Guard AI aux apps autorisées de ce mode dans Réglages > Concentration.",
       "open": "Autoriser les alertes maximales à ignorer Ne pas déranger"
+    },
+    "travel": {
+      "label": "Rappel pour partir à temps",
+      "description": "Pour les réunions avec une adresse : un rappel de plus, ce temps avant le début, pour partir à l'heure. Chaque réunion peut avoir son propre temps de trajet.",
+      "off": "Désactivé",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min"
     }
   }
 }

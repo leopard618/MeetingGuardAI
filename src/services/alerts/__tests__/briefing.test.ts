@@ -196,14 +196,24 @@ describe('renderBriefingSpec: the assistant line', () => {
     expect(renderBriefingSpec(item, prefs(), { ...withMatters('en'), language: 'pt' as never }, 2).body).toBe('1 meeting today at 09:30: Kickoff.');
   });
 
-  it('with the line, a tap and the Android full-screen summary open the assistant Today; without it, the app itself', () => {
+  it('a tap and the Android full-screen summary open Good morning, with the assistant row when the line is there (1.7.1)', () => {
     const base = computeBriefingPlan([], [], prefs(), NOW, ZONE)[0]!;
     const item = { ...base, meetingCount: 1, firstMeetingAt: '2026-10-06T07:30:00.000Z', titles: ['Kickoff'] };
     const withLine = renderBriefingSpec(item, prefs(), withMatters('en'), 2);
-    expect(withLine.data.url).toBe('meetingguardai://matters');
-    expect(toBriefingAlarmSpec(withLine, prefs()).deepLink).toBe('meetingguardai://matters');
+    expect(withLine.data.url).toBe('meetingguardai://good-morning?assistant=2');
+    expect(toBriefingAlarmSpec(withLine, prefs()).deepLink).toBe('meetingguardai://good-morning?assistant=2');
     const without = renderBriefingSpec(item, prefs(), withMatters('en'), 0);
-    expect(without.data.url).toBeUndefined();
-    expect(toBriefingAlarmSpec(without, prefs()).deepLink).toBe('');
+    expect(without.data.url).toBe('meetingguardai://good-morning');
+    expect(toBriefingAlarmSpec(without, prefs()).deepLink).toBe('meetingguardai://good-morning');
+  });
+
+  it('is a priority (time-sensitive) notification on iPhone when the full-screen switch is on (1.7.1)', () => {
+    const item = computeBriefingPlan([], [], prefs(), NOW, ZONE)[0]!;
+    const normal = renderBriefingSpec(item, prefs(), withMatters('en'));
+    const priority = renderBriefingSpec(item, prefs({ briefingFullScreen: true }), withMatters('en'));
+    expect(normal.interruptionLevel).toBe('active');
+    expect(priority.interruptionLevel).toBe('timeSensitive');
+    // A changed level reschedules the pending briefing.
+    expect(priority.data.hash).not.toBe(normal.data.hash);
   });
 });

@@ -41,7 +41,10 @@
     "followUpBody": "Halten Sie Notizen, Entscheidungen und nächste Schritte mit Ihrem KI-Assistenten fest.",
     "body": "{{time}}",
     "bodyWithLocation": "{{time}} · {{location}}",
-    "untitled": "Besprechung"
+    "untitled": "Besprechung",
+    "leaveTitle": "Zeit zum Aufbrechen: {{title}}",
+    "leaveBody": "Beginnt {{lead}} ({{time}})",
+    "leaveBodyWithLocation": "Beginnt {{lead}} ({{time}}) · {{location}}"
   },
   "channels": {
     "max": {
@@ -74,7 +77,8 @@
     "open": "Öffnen",
     "snooze_one": "{{count}} Min. schlummern",
     "snooze_other": "{{count}} Min. schlummern",
-    "assistant": "Assistent öffnen"
+    "assistant": "Assistent öffnen",
+    "stop": "Erinnerungen stoppen"
   },
   "when": {
     "startsIn": "Beginnt {{lead}}",
@@ -89,12 +93,14 @@
     "headingStarted": "Ihre Besprechung hat bereits begonnen",
     "autoSnooze_one": "Automatisches Schlummern in {{count}} Sekunde",
     "autoSnooze_other": "Automatisches Schlummern in {{count}} Sekunden",
-    "a11yCountdown": "Der Alarm schlummert automatisch"
+    "a11yCountdown": "Der Alarm schlummert automatisch",
+    "headingLeave": "Zeit zum Aufbrechen"
   },
   "medium": {
     "heading": "Anstehende Besprechung",
     "pill": "{{title}} · {{when}}",
-    "a11yPill": "Besprechungsalarm minimiert. Zum Erweitern tippen."
+    "a11yPill": "Besprechungsalarm minimiert. Zum Erweitern tippen.",
+    "headingLeave": "Zeit zum Aufbrechen"
   },
   "light": {
     "heading": "Besprechungserinnerung"
@@ -112,13 +118,15 @@
     "runningLate": "Ich verspäte mich",
     "minimize": "Minimieren",
     "dismiss": "Schließen",
-    "openAssistant": "Assistent öffnen"
+    "openAssistant": "Assistent öffnen",
+    "stop": "Erinnerungen stoppen"
   },
   "voice": {
     "upcoming": "Achtung. Ihre Besprechung {{title}} beginnt {{lead}}, um {{time}}.",
     "now": "Achtung. Ihre Besprechung {{title}} beginnt jetzt.",
     "started": "Ihre Besprechung {{title}} hat bereits begonnen.",
-    "location": "Ort: {{location}}."
+    "location": "Ort: {{location}}.",
+    "leave": "Achtung. Zeit zum Aufbrechen zu {{title}}. Beginn {{lead}}, um {{time}}."
   },
   "errors": {
     "snoozeFailed": "Der Alarm konnte nicht auf Schlummern gesetzt werden.",
@@ -152,7 +160,9 @@
       "at": "Überblick um {{time}}",
       "done": "Fertig",
       "fullScreen": "Im Vollbild anzeigen",
-      "fullScreenHint": "Zur festgelegten Zeit füllt der Überblick den Bildschirm wie ein Besprechungsalarm. Erfordert die Vollbild-Berechtigung (siehe Alarmzustellung unten). Nur Android."
+      "fullScreenHint": "Zur festgelegten Zeit füllt der Überblick den Bildschirm wie ein Besprechungsalarm. Erfordert die Vollbild-Berechtigung (siehe Alarmzustellung unten). Nur Android.",
+      "priority": "Als vorrangige Mitteilung anzeigen",
+      "priorityHint": "Sie kann während eines Fokus erscheinen, der dringende Mitteilungen erlaubt. Sie können das in den iPhone-Einstellungen unter Mitteilungen ändern."
     },
     "statusNotification": {
       "label": "Statusbenachrichtigung",
@@ -173,6 +183,13 @@
       "androidDescription": "Maximale Alarme können bei \"Bitte nicht stören\" nur klingeln, wenn Sie es erlauben: Öffnen Sie die Einstellungen der maximalen Alarme und aktivieren Sie \"Bitte nicht stören ignorieren\".",
       "iosDescription": "Um Alarme während eines Fokus zu erhalten, fügen Sie Meeting Guard AI unter Einstellungen > Fokus zu den erlaubten Apps des Fokus hinzu.",
       "open": "Maximale Alarme bei \"Bitte nicht stören\" erlauben"
+    },
+    "travel": {
+      "label": "Erinnerung zum rechtzeitigen Aufbruch",
+      "description": "Für Besprechungen mit Adresse: eine weitere Erinnerung so lange vor dem Beginn, damit Sie rechtzeitig losgehen. Jede Besprechung kann eine eigene Fahrzeit haben.",
+      "off": "Aus",
+      "minutes_one": "{{count}} Min.",
+      "minutes_other": "{{count}} Min."
     }
   }
 }

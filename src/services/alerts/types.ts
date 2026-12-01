@@ -36,6 +36,8 @@ export interface StoredAlertData extends AlertNotificationData {
   /** Meeting language (voice readout). */
   language: Language;
   durationMinutes: number;
+  /** 1.7.1: set on the leave-on-time reminder only. */
+  leaveBy?: true;
 }
 
 export type InterruptionLevelName = 'passive' | 'active' | 'timeSensitive';
@@ -188,10 +190,15 @@ export interface ActiveAlertView extends ActiveAlert {
   /** Real join URL (conference.url ?? location.virtualUrl); null when none is known. */
   joinUrl: string | null;
   locationText: string | null;
+  /** 1.7.1: the place the Directions button routes to; null for no address, a link or a conference label. */
+  directionsTo: string | null;
+  /** 1.7.1: this is the leave-on-time reminder ("Time to leave"). */
+  leaveBy: boolean;
   prefs: AlertPresentationPrefs;
 }
 
-export type ResolveAction = 'acknowledge' | 'snooze' | 'open';
+/** 'stop' (1.7.1): acknowledge and silence the occurrence's remaining reminders. */
+export type ResolveAction = 'acknowledge' | 'snooze' | 'open' | 'stop';
 
 // ---------------------------------------------------------------------------------------------
 // Ports

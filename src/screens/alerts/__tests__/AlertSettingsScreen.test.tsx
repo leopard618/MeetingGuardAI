@@ -89,7 +89,8 @@ it('edits alert preferences after onboarding (vibration, follow-ups, snooze) and
     fireEvent(screen.getByTestId('alerts-followup'), 'valueChange', false);
   });
   await act(async () => {
-    fireEvent.press(screen.getByText('15 min'));
+    // The snooze choice comes first; the 1.7.1 travel-time chips also offer "15 min".
+    fireEvent.press(screen.getAllByText('15 min')[0]!);
   });
   await act(async () => {
     fireEvent.press(screen.getByTestId('alert-settings-save'));

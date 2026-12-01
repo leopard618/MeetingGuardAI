@@ -265,7 +265,7 @@ describe('createBriefingScheduler full-screen summary', () => {
     await h.scheduler.reconcile();
 
     expect([...h.alarms.keys()]).toEqual(['mgbrief:2026-10-06']);
-    expect(h.alarms.get('mgbrief:2026-10-06')).toMatchObject({ channelId: 'mg-alert-max-v2', deepLink: '' });
+    expect(h.alarms.get('mgbrief:2026-10-06')).toMatchObject({ channelId: 'mg-alert-max-v2', deepLink: 'meetingguardai://good-morning' });
     expect(h.scheduled.size).toBe(0);
     // Scoped to the briefing prefix so it never clears the meeting engine's alarms.
     expect(h.setAlarmsCalls.every((call) => call.scope === 'mgbrief:')).toBe(true);

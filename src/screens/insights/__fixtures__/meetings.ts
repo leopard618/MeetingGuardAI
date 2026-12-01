@@ -20,6 +20,7 @@ export function makeMeeting(overrides: Partial<Meeting> & Pick<Meeting, 'id' | '
     preparationTips: [],
     customAlertTimes: null,
     alertIntensity: null,
+    travelMinutes: null,
     notes: null,
     status: 'scheduled',
     recurrence: null,
