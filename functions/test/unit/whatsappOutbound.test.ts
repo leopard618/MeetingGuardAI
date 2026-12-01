@@ -428,6 +428,30 @@ describe('the send gate', () => {
     expect(await sendDue(due(marketing, 'task', { taskId: 'sm_1', fireAt: '2026-11-23T22:00:00.000Z' }), marketing.deps)).toBe('skipped');
   });
 
+  it('live: a pt user gets pt_BR when approved, else the English template with English values', async () => {
+    const approved = world('live');
+    optIn(approved.store);
+    approved.reader.prefsByUid.set(UID, { uiLanguage: 'pt', timezone: ZONE, briefingTime: '08:00' });
+    approved.reader.tasks.set(UID, [task('sm_1')]);
+    await approved.store.setTemplate('mg_task_reminder_v1', 'pt_BR', { status: 'APPROVED', category: 'UTILITY', ttlSeconds: 3600 });
+    await approved.store.setTemplate('mg_task_reminder_v1', 'en', { status: 'APPROVED', category: 'UTILITY', ttlSeconds: 3600 });
+    const send = due(approved, 'task', { taskId: 'sm_1', fireAt: '2026-11-23T22:00:00.000Z' });
+    expect(await sendDue(send, approved.deps)).toBe('sent');
+    expect(approved.sender.sent[0]!.template).toMatchObject({ language: 'pt_BR', params: ['Send the signed proposal to Ana', 'hoje às 16:00'] });
+    expect(approved.store.sends.get(send.sendId)).toMatchObject({ language: 'pt_BR' });
+
+    const pending = world('live');
+    optIn(pending.store);
+    pending.reader.prefsByUid.set(UID, { uiLanguage: 'pt', timezone: ZONE, briefingTime: '08:00' });
+    pending.reader.tasks.set(UID, [task('sm_1')]);
+    await pending.store.setTemplate('mg_task_reminder_v1', 'pt_BR', { status: 'PENDING', category: 'UTILITY', ttlSeconds: 3600 });
+    await pending.store.setTemplate('mg_task_reminder_v1', 'en', { status: 'APPROVED', category: 'UTILITY', ttlSeconds: 3600 });
+    const send2 = due(pending, 'task', { taskId: 'sm_1', fireAt: '2026-11-23T22:00:00.000Z' });
+    expect(await sendDue(send2, pending.deps)).toBe('sent');
+    expect(pending.sender.sent[0]!.template).toMatchObject({ language: 'en', params: ['Send the signed proposal to Ana', 'today at 16:00'] });
+    expect(pending.store.sends.get(send2.sendId)).toMatchObject({ language: 'en' });
+  });
+
   it('skips when the switch is off, the phone changed or the link moved', async () => {
     const off = world();
     optIn(off.store, { switches: { ...ALL_ON, agenda: false } });

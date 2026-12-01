@@ -539,15 +539,23 @@ export async function sendDue(send: SendRecord, deps: OutboundDeps): Promise<Sen
     if (send.kind === 'commitments' && !deps.reader.isCommitmentsPilot(send.uid)) return skip('not_pilot');
     const prefs = await deps.reader.prefs(send.uid);
     const zone = userZone(record, prefs) ?? 'UTC';
-    const language = templateLanguageOf(prefs.uiLanguage);
+    let language = templateLanguageOf(prefs.uiLanguage);
     const prepared = await prepare(send, record, prefs, zone, language, deps);
     if (prepared.ok === 'hold') {
       await deps.store.finish(send.sendId, { status: 'queued', queuedDueAt: prepared.until, sentAt: null, reason: 'quiet_hours' });
       return 'held';
     }
     if (prepared.ok === false) return skip(prepared.reason);
-    const { kind, params } = prepared.prepared;
-    if (!(await templateUsable(kind, language, deps))) return skip('template_unavailable');
+    let { kind, params } = prepared.prepared;
+    if (!(await templateUsable(kind, language, deps))) {
+      // A language Meta has not approved yet (or moved to Marketing) gets the English template, with
+      // the values rebuilt in English, instead of no message.
+      if (language === 'en') return skip('template_unavailable');
+      const english = await prepare(send, record, prefs, zone, 'en', deps);
+      if (english.ok !== true || !(await templateUsable(english.prepared.kind, 'en', deps))) return skip('template_unavailable');
+      language = 'en';
+      ({ kind, params } = english.prepared);
+    }
     const rendered = renderTemplate(kind, language, params, send.sendId);
     const phone = record.phoneE164;
     let wamid: string | null;
