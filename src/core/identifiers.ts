@@ -471,11 +471,19 @@ export function assistantDeepLink(options: { followUpMeetingId?: string | null }
 /** A5: the executive assistant's matters screen ("Today" at its top). */
 export const MATTERS_DEEP_LINK = `${DEEP_LINK_PREFIX}matters`;
 
+/** 1.7.1: the "Good morning" screen the daily briefing opens; `assistant` = things waiting there. */
+export function goodMorningDeepLink(assistant = 0): string {
+  const count = Number.isInteger(assistant) && assistant > 0 ? Math.min(assistant, 99) : 0;
+  return count > 0 ? `${DEEP_LINK_PREFIX}good-morning?assistant=${count}` : `${DEEP_LINK_PREFIX}good-morning`;
+}
+
 export type ParsedDeepLink =
   | { type: 'meeting'; meetingId: string }
   | { type: 'assistant'; followUpMeetingId: string | null }
   /** A5: the executive assistant's matters (a briefing notification: one matter, brief = start the briefing). */
   | { type: 'matters'; matterId: string | null; brief: boolean }
+  /** 1.7.1: the daily briefing's "Good morning" screen. */
+  | { type: 'goodMorning'; assistant: number }
   | { type: 'unknown' };
 
 export function parseDeepLink(url: string): ParsedDeepLink {
@@ -512,6 +520,14 @@ export function parseDeepLink(url: string): ParsedDeepLink {
       if (key === 'brief') brief = value === '1';
     }
     return { type: 'matters', matterId, brief: brief && matterId !== null };
+  }
+  if (segments[0] === 'good-morning' && segments.length === 1) {
+    let assistant = 0;
+    for (const pair of queryPart.split('&')) {
+      const [key, value = ''] = pair.split('=', 2);
+      if (key === 'assistant' && /^\d{1,2}$/.test(value)) assistant = Number(value);
+    }
+    return { type: 'goodMorning', assistant };
   }
   return { type: 'unknown' };
 }

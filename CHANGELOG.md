@@ -35,6 +35,19 @@ also the OTA runtime version.
   closed; it expires when the meeting ends, and a meeting moved to another time rings again. The
   occurrence's pending notifications, its snooze and its full-screen alarms are cancelled. No
   server or rules change. Texts in en, es, pt, fr and de.
+- **Good morning screen** (December 1): the daily briefing now opens a live summary of the day
+  (route GoodMorning, link meetingguardai://good-morning), from the notification tap on both
+  platforms and from the Android full-screen briefing (which used to open the app's home). It
+  greets by first name with today's date, says how many meetings there are and when the first
+  starts, lists today's timeline (the dashboard's rows) and the tasks due or overdue (the
+  dashboard's tasks card), shows the executive assistant's row when the briefing had its line
+  (the count travels in the link; this replaces the A5 jump straight to the assistant), and "Go to
+  my day" opens the dashboard. Computed now, so it is right even when the scheduled briefing
+  text has gone stale.
+- **Priority briefing on iPhone** (December 1): the Settings > Alerts switch that shows the
+  briefing full-screen on Android now also appears on iPhone as "Show it as a priority
+  notification": the briefing is then time-sensitive (it can come through a Focus that allows
+  time-sensitive notifications). Same preference (briefingFullScreen), so no rules change.
 
 ## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
 

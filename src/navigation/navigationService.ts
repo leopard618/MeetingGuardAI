@@ -98,6 +98,8 @@ export function intentForDeepLink(url: string, options: { fromNotification?: boo
         name: 'Matters',
         params: parsed.matterId !== null ? { matterId: parsed.matterId, ...(parsed.brief && options.fromNotification === true ? { brief: true } : {}) } : undefined,
       };
+    case 'goodMorning':
+      return { name: 'GoodMorning', params: parsed.assistant > 0 ? { assistant: parsed.assistant } : undefined };
     default:
       return null;
   }

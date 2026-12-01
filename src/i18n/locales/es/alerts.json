@@ -160,7 +160,9 @@
       "at": "Resumen a las {{time}}",
       "done": "Listo",
       "fullScreen": "Mostrar a pantalla completa",
-      "fullScreenHint": "A la hora fijada, el resumen ocupa toda la pantalla como una alarma de reunión. Necesita el permiso de pantalla completa (ver Entrega de alertas más abajo). Solo en Android."
+      "fullScreenHint": "A la hora fijada, el resumen ocupa toda la pantalla como una alarma de reunión. Necesita el permiso de pantalla completa (ver Entrega de alertas más abajo). Solo en Android.",
+      "priority": "Mostrarlo como notificación prioritaria",
+      "priorityHint": "Puede llegar durante un modo de concentración que permita notificaciones urgentes. Puedes cambiarlo en Ajustes del iPhone, Notificaciones."
     },
     "statusNotification": {
       "label": "Notificación de estado",

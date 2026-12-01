@@ -285,22 +285,24 @@ export function AlertExtraSettings({
                 {t('alerts:settings.briefing.done')}
               </Button>
             ) : null}
-            {Platform.OS === 'android' && fullScreenAlarm.isAvailable() ? (
+            {/* Android: full-screen like an alarm. 1.7.1 iPhone: the same switch makes it a priority
+                (time-sensitive) notification; iOS has no full-screen takeover. */}
+            {(Platform.OS === 'android' && fullScreenAlarm.isAvailable()) || Platform.OS === 'ios' ? (
               <View>
                 <View style={styles.switchRow}>
                   <Text variant="bodyMedium" style={[styles.flex, { color: colors.onSurfaceVariant }]}>
-                    {t('alerts:settings.briefing.fullScreen')}
+                    {t(Platform.OS === 'ios' ? 'alerts:settings.briefing.priority' : 'alerts:settings.briefing.fullScreen')}
                   </Text>
                   <Switch
                     value={draft.briefingFullScreen}
                     onValueChange={(value) => onChange({ briefingFullScreen: value })}
-                    accessibilityLabel={t('alerts:settings.briefing.fullScreen')}
+                    accessibilityLabel={t(Platform.OS === 'ios' ? 'alerts:settings.briefing.priority' : 'alerts:settings.briefing.fullScreen')}
                     testID="alerts-briefing-fullscreen"
                   />
                 </View>
                 {draft.briefingFullScreen ? (
                   <HelperText type="info" visible>
-                    {t('alerts:settings.briefing.fullScreenHint')}
+                    {t(Platform.OS === 'ios' ? 'alerts:settings.briefing.priorityHint' : 'alerts:settings.briefing.fullScreenHint')}
                   </HelperText>
                 ) : null}
               </View>

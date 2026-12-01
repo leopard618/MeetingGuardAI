@@ -160,7 +160,9 @@
       "at": "Überblick um {{time}}",
       "done": "Fertig",
       "fullScreen": "Im Vollbild anzeigen",
-      "fullScreenHint": "Zur festgelegten Zeit füllt der Überblick den Bildschirm wie ein Besprechungsalarm. Erfordert die Vollbild-Berechtigung (siehe Alarmzustellung unten). Nur Android."
+      "fullScreenHint": "Zur festgelegten Zeit füllt der Überblick den Bildschirm wie ein Besprechungsalarm. Erfordert die Vollbild-Berechtigung (siehe Alarmzustellung unten). Nur Android.",
+      "priority": "Als vorrangige Mitteilung anzeigen",
+      "priorityHint": "Sie kann während eines Fokus erscheinen, der dringende Mitteilungen erlaubt. Sie können das in den iPhone-Einstellungen unter Mitteilungen ändern."
     },
     "statusNotification": {
       "label": "Statusbenachrichtigung",

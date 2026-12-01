@@ -30,7 +30,8 @@
     "SummaryInbox": "Bandeja de minutas",
     "SummaryView": "Minuta",
     "SummaryCommitments": "Compromisos",
-    "Matters": "Asistente ejecutivo de IA"
+    "Matters": "Asistente ejecutivo de IA",
+    "GoodMorning": "Tu día"
   },
   "meeting": {
     "loading": "Cargando reunión...",

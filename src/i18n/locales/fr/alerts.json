@@ -160,7 +160,9 @@
       "at": "Briefing à {{time}}",
       "done": "OK",
       "fullScreen": "Afficher en plein écran",
-      "fullScreenHint": "À l'heure choisie, le briefing occupe tout l'écran comme une alarme de réunion. Nécessite l'autorisation plein écran (voir Envoi des alertes ci-dessous). Android uniquement."
+      "fullScreenHint": "À l'heure choisie, le briefing occupe tout l'écran comme une alarme de réunion. Nécessite l'autorisation plein écran (voir Envoi des alertes ci-dessous). Android uniquement.",
+      "priority": "Afficher comme notification prioritaire",
+      "priorityHint": "Elle peut passer pendant un mode Concentration qui autorise les notifications urgentes. Vous pouvez le modifier dans Réglages de l'iPhone, Notifications."
     },
     "statusNotification": {
       "label": "Notification de statut",

@@ -160,7 +160,9 @@
       "at": "Resumo às {{time}}",
       "done": "Concluído",
       "fullScreen": "Mostrar em tela cheia",
-      "fullScreenHint": "No horário definido, o resumo ocupa a tela como um alarme de reunião. Requer a permissão de tela cheia (veja Entrega de alertas abaixo). Somente Android."
+      "fullScreenHint": "No horário definido, o resumo ocupa a tela como um alarme de reunião. Requer a permissão de tela cheia (veja Entrega de alertas abaixo). Somente Android.",
+      "priority": "Mostrar como notificação prioritária",
+      "priorityHint": "Pode chegar durante um Foco que permita notificações sensíveis ao tempo. Você pode mudar isso nos Ajustes do iPhone, Notificações."
     },
     "statusNotification": {
       "label": "Notificação de status",

@@ -26,7 +26,7 @@
  */
 import type { FullScreenAlarmModule, FullScreenAlarmSpec, Unsubscribe } from '../../core/contracts';
 import { appEvents, type AppEventMap, type EventBus } from '../../core/events';
-import { BRIEFING_NOTIFICATION_ID_PREFIX, MATTERS_DEEP_LINK, briefingNotificationId, channelFor } from '../../core/identifiers';
+import { BRIEFING_NOTIFICATION_ID_PREFIX, briefingNotificationId, channelFor, goodMorningDeepLink } from '../../core/identifiers';
 import { createLogger } from '../../core/logger';
 import { expandOccurrences } from '../../core/recurrence';
 import { addDaysToLocalDate, dayRangeUtc, getDeviceTimeZone, todayInZone, zonedDateTimeToUtcIso } from '../../core/time';
@@ -197,10 +197,11 @@ export function renderBriefingSpec(item: BriefingItem, preferences: Preferences,
   if (item.overdueTaskCount > 0) sentences.push(t('alerts:briefing.tasksOverdue', { count: item.overdueTaskCount }));
   // A5: the executive assistant's line (the last digest's count; left out when unknown or old). The
   // assistant speaks English and Spanish only, so its line is in its own namespace and only there.
-  // With the line, a tap (or the Android full-screen summary) opens the assistant's "Today".
+  // 1.7.1: a tap (or the Android full-screen summary) opens the live "Good morning" screen; with the
+  // assistant's line it also shows the assistant's row (the count travels in the link).
   const assistantLine = assistantNeedsYou !== null && assistantNeedsYou > 0 && /^(?:en|es)(?:-|$)/.test(deps.language);
   if (assistantLine) sentences.push(t('matters:briefingLine.assistant', { count: assistantNeedsYou }));
-  const url = assistantLine ? MATTERS_DEEP_LINK : null;
+  const url = goodMorningDeepLink(assistantLine ? (assistantNeedsYou ?? 0) : 0);
 
   const body = sentences.length > 0 ? sentences.join(' ') : t('alerts:briefing.empty');
   const title = t('alerts:briefing.title');
@@ -209,8 +210,8 @@ export function renderBriefingSpec(item: BriefingItem, preferences: Preferences,
     kind: 'briefing',
     localDateKey: item.localDateKey,
     fireAt: item.fireAt,
-    hash: hashContent(url ? [title, body, url] : [title, body]),
-    ...(url ? { url } : {}),
+    hash: hashContent([title, body, url, preferences.briefingFullScreen ? 'priority' : 'normal']),
+    url,
   };
   return {
     identifier: item.identifier,
@@ -222,7 +223,9 @@ export function renderBriefingSpec(item: BriefingItem, preferences: Preferences,
     title,
     body,
     sound: 'default',
-    interruptionLevel: 'active',
+    // 1.7.1: the same switch as the Android full-screen briefing makes it a priority (time-sensitive)
+    // notification on iPhone, so it shows through a Focus that allows time-sensitive alerts.
+    interruptionLevel: preferences.briefingFullScreen ? 'timeSensitive' : 'active',
     androidPriority: 'default',
     vibrate: preferences.vibrationEnabled ? [0, 200] : [],
     sticky: false,
@@ -244,7 +247,7 @@ export function toBriefingAlarmSpec(spec: BriefingSpec, preferences: Preferences
     atMs: Date.parse(spec.fireAt),
     title: spec.title,
     body: spec.body,
-    // A5: the assistant's "Today" when the summary has its line; else the app itself
+    // 1.7.1: the "Good morning" screen (the assistant's row included when the summary has its line)
     deepLink: spec.data.url ?? '',
     channelId: channelFor('max', preferences.vibrationEnabled),
   };
