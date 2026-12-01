@@ -26,6 +26,57 @@ export function base64ToBytes(input: string): Uint8Array {
   return out.subarray(0, index);
 }
 
+/*
+ * Email addresses said out loud (client feedback, November 28): "emilio arroba gmail punto com" or
+ * "ana at acme dot com" is written as emilio@gmail.com / ana@acme.com, so the box shows the real
+ * address and the draft finds it. The server does the same (functions/src/matters/spoken.ts, keep
+ * both alike). Only a complete address changes: "meet at 5. Then" or "at the office" stay.
+ */
+const CHAR = 'A-Za-z0-9\\u00C0-\\u024F';
+const WORD = `[${CHAR}]+`;
+const LOCAL_SEP = '(?:[._-]|\\s+(?:dot|punto|underscore|gui[oó]n\\s+bajo|gui[oó]n|dash|hyphen)\\s+)';
+const AT = '(?:\\s*@\\s*|\\s+(?:at|arroba)\\s+)';
+const DOT = `(?:\\s*\\.(?=[${CHAR}])|\\s+(?:dot|punto)\\s+)`;
+const LABEL = `${WORD}(?:-${WORD})*`;
+// what comes before the name is captured and put back (no lookbehind, for every JavaScript engine)
+const SPOKEN = new RegExp(`(^|[^${CHAR}._@-])(${WORD}(?:${LOCAL_SEP}${WORD})*)${AT}(${LABEL}(?:${DOT}${LABEL})*${DOT}[A-Za-z]{2,24})(?![${CHAR}@])`, 'gi');
+const LOCAL_SEP_ALL = new RegExp(LOCAL_SEP, 'gi');
+const DOT_ALL = new RegExp(DOT, 'gi');
+
+function separator(spoken: string): string {
+  const word = spoken.trim().toLowerCase();
+  if (word === '.' || word === 'dot' || word === 'punto') return '.';
+  if (word === '_' || word === 'underscore' || /^gui[oó]n\s+bajo$/.test(word)) return '_';
+  return '-';
+}
+
+/** The text with every spoken email address written as an address. */
+export function spokenAddresses(text: string): string {
+  return text.replace(SPOKEN, (_match, before: string, local: string, domain: string) => {
+    const name = local.replace(LOCAL_SEP_ALL, separator);
+    return before + `${name}@${domain.replace(DOT_ALL, '.')}`.toLowerCase();
+  });
+}
+
+/**
+ * Client feedback: what the user says is added to what they typed, never in its place. `before` is
+ * the box when the microphone started.
+ */
+export function addSpoken(before: string, spoken: string): string {
+  const typed = before.trim();
+  const said = spoken.trim();
+  if (!typed) return said;
+  if (!said) return typed;
+  return `${typed} ${said}`;
+}
+
+/** What was typed before `spoken` was added (addSpoken): the box after a spoken yes or no was used. */
+export function typedPart(text: string, spoken: string): string {
+  const said = spoken.trim();
+  const all = text.trim();
+  return said && all.endsWith(said) ? all.slice(0, all.length - said.length).trim() : '';
+}
+
 /** The ask intents that are an action the owner must confirm first. */
 export const ACTION_INTENTS = ['pause', 'resume', 'cancel', 'change', 'new_matter', 'move_meeting', 'message'] as const;
 export type ActionIntent = (typeof ACTION_INTENTS)[number];

@@ -167,7 +167,7 @@ export function graphMessage(email: OutboundEmail): Record<string, unknown> {
       body: { contentType: 'Text', content: email.text },
       toRecipients: recipients(email.to),
       ...(email.cc.length ? { ccRecipients: recipients(email.cc) } : {}),
-      replyTo: recipients([email.replyTo]),
+      replyTo: [{ emailAddress: { address: email.replyTo, ...(email.replyToName ? { name: email.replyToName } : {}) } }],
     },
     saveToSentItems: true,
   };

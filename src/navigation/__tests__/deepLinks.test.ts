@@ -35,6 +35,12 @@ describe('intentForDeepLink', () => {
     expect(intentForDeepLink(assistantDeepLink())).toEqual({ name: 'AIChat', params: undefined });
   });
 
+  it('a matter link starts its briefing only from the app\'s own notification', () => {
+    const link = 'meetingguardai://matters?matter=m1&brief=1';
+    expect(intentForDeepLink(link)).toEqual({ name: 'Matters', params: { matterId: 'm1' } });
+    expect(intentForDeepLink(link, { fromNotification: true })).toEqual({ name: 'Matters', params: { matterId: 'm1', brief: true } });
+  });
+
   it('rejects foreign or malformed links', () => {
     expect(intentForDeepLink('https://example.com/meeting/m1')).toBeNull();
     expect(intentForDeepLink('meetingguardai://meeting/bad:id')).toBeNull();

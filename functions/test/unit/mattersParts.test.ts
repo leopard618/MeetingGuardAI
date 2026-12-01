@@ -1,5 +1,7 @@
-import { addressesIn, buildDraftMessages, draftMatter, foldApostrophes, humanizeDates, normalizeProposal, PROPOSE_MATTER_TOOL, resolveLocalDateTime, stripSignature } from '../../src/matters/draft';
-import { composeFirstEmail, createPostmarkSender, postmarkPayload, POSTMARK_API_URL, type EmailSendError } from '../../src/matters/email';
+import { addressesIn, buildDraftMessages, draftMatter, firstSubject, foldApostrophes, humanizeDates, normalizeProposal, PROPOSE_MATTER_TOOL, resolveLocalDateTime, stripSignature, weakSubject } from '../../src/matters/draft';
+import { allowedRanges } from '../../src/matters/availability';
+import { spokenAddresses } from '../../src/matters/spoken';
+import { composeFirstEmail, composeMatterEmail, createPostmarkSender, postmarkPayload, POSTMARK_API_URL, replyToHeader, type EmailSendError } from '../../src/matters/email';
 import { matchInbound, ownMessageIdMatter, parseInbound, toMatterMessage } from '../../src/matters/inbound';
 import { MATTER_LIMITS, draftHash, isOwnDomain, matterMessageSchema, messageIdKey, type Mandate, type MatterDoc } from '../../src/matters/model';
 import { checkSend } from '../../src/matters/sendCheck';
@@ -229,6 +231,25 @@ describe('matters draft: the model proposes, code decides', () => {
     expect(result.mandate?.followUp).toEqual({ everyDays: 14, maxCount: 10 });
   });
 
+  it('"today" stays a whole day, so only working hours are offered (never 5:00 because it started now)', () => {
+    // 00:36 in Madrid on Thursday November 12: the user asks to meet today
+    const now = new Date('2026-11-11T23:36:00.000Z');
+    const result = normalizeProposal(
+      proposal({ ends_at: '2026-11-13T23:59', meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-11-12T00:00', end: '2026-11-12T23:59' }] } }),
+      ctx({ now }),
+    );
+    const meeting = result.mandate!.meeting!;
+    expect(meeting.windows).toEqual([{ start: '2026-11-11T23:00:00.000Z', end: '2026-11-12T22:59:00.000Z' }]);
+    const ranges = allowedRanges(meeting, 'Europe/Madrid', now.getTime(), Date.parse('2026-11-13T22:59:00.000Z'));
+    expect(ranges).toEqual([{ start: Date.parse('2026-11-12T08:00:00.000Z'), end: Date.parse('2026-11-12T17:00:00.000Z') }]);
+    // a time the user gave stays exactly as given ("after 8 pm today")
+    const evening = normalizeProposal(
+      proposal({ ends_at: '2026-11-13T23:59', meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-11-12T20:00', end: '2026-11-12T23:59' }] } }),
+      ctx({ now }),
+    );
+    expect(evening.mandate!.meeting!.windows).toEqual([{ start: '2026-11-12T19:00:00.000Z', end: '2026-11-12T22:59:00.000Z' }]);
+  });
+
   it('falls back to one summary a day when the owner has no verified email for the copies', () => {
     expect(normalizeProposal(proposal(), ctx({ ownerEmail: null })).mandate?.copyOwner).toBe('daily_summary');
   });
@@ -386,6 +407,7 @@ function activeMatter(overrides: Partial<MatterDoc> = {}): MatterDoc {
     sendFrom: 'assistant',
     mailboxAddress: null,
     watch: null,
+    signature: '',
     ...overrides,
   };
   return base;
@@ -455,12 +477,33 @@ describe('matters email: composing and Postmark', () => {
     expect(daily.cc).toEqual([]);
   });
 
+  it('the reply address carries the assistant\'s name; the From name never carries the signature', () => {
+    expect(replyToHeader({ replyTo: 'm@x.com', replyToName: 'AI assistant for "Ana" <Lopez>' })).toBe('"AI assistant for Ana Lopez" <m@x.com>');
+    expect(replyToHeader({ replyTo: 'm@x.com' })).toBe('m@x.com');
+    const followUp = composeMatterEmail({
+      matter: { ...activeMatter(), signature: 'Sales, Acme Ltd' },
+      matterId: 'm1',
+      uid: 'u1',
+      domain: DOMAIN,
+      fromLocalPart: 'assistant',
+      to: ['carlos@example.com'],
+      cc: [],
+      subject: 'Re: Updated proposal',
+      body: 'Just following up.',
+      inReplyTo: null,
+      references: [],
+    });
+    expect(followUp.from).toBe(`"AI assistant for Ana Lopez" <assistant@${DOMAIN}>`);
+    expect(followUp.text).toContain('AI assistant for Ana Lopez\nSales, Acme Ltd');
+    expect(followUp.replyToName).toBe('AI assistant for Ana Lopez');
+  });
+
   it('builds the Postmark payload: plain text, our Message-ID, no tracking', () => {
     expect(postmarkPayload(email, 'outbound')).toEqual({
       From: email.from,
       To: 'carlos@example.com',
       Cc: 'ana@example.com',
-      ReplyTo: `m-${TOKEN}@${DOMAIN}`,
+      ReplyTo: `"AI assistant for Ana Lopez" <m-${TOKEN}@${DOMAIN}>`,
       Subject: 'Updated proposal',
       TextBody: email.text,
       MessageStream: 'outbound',
@@ -595,5 +638,53 @@ describe('dates in prose', () => {
     );
     expect(draft.mandate!.goal).toBe('Get the notes until Fri, Nov 13, 6:00 PM.');
     expect(draft.firstEmail!.text).toContain('by Fri, Nov 13, 6:00 PM?');
+  });
+});
+
+describe('email addresses said out loud (client feedback)', () => {
+  it('writes a spoken address as an address, in Spanish and English', () => {
+    expect(spokenAddresses('Agenda una reunión con Emilio, emilio arroba gmail punto com, para el martes')).toBe('Agenda una reunión con Emilio, emilio@gmail.com, para el martes');
+    expect(spokenAddresses('write to ana at acme dot com about Friday')).toBe('write to ana@acme.com about Friday');
+    expect(spokenAddresses('emilio punto garcia arroba empresa punto com punto mx')).toBe('emilio.garcia@empresa.com.mx');
+    expect(spokenAddresses('juan guion bajo perez arroba gmail punto com')).toBe('juan_perez@gmail.com');
+    expect(spokenAddresses('Escribe a Emilio arroba Gmail punto com.')).toBe('Escribe a emilio@gmail.com.');
+    expect(spokenAddresses('emilio @ gmail.com')).toBe('emilio@gmail.com');
+    expect(spokenAddresses('mail o-brien at my-company dot co dot uk please')).toBe('mail o-brien@my-company.co.uk please');
+  });
+
+  it('leaves everything else as it is', () => {
+    for (const text of ['meet at 5. Then call me at home', 'meet Ana at the office', 'at noon dot', 'Write to Ana at ana.lopez@acme.com', REQUEST, 'carlos@example.com']) {
+      expect(spokenAddresses(text)).toBe(text);
+    }
+  });
+
+  it('a spoken address counts as given, so it is not asked again', () => {
+    const request = 'Agenda una reunión con Emilio, emilio arroba gmail punto com, para el martes';
+    const result = normalizeProposal(proposal({ contacts: [{ name: 'Emilio', email: 'emilio@gmail.com' }] }), ctx({ request }));
+    expect(result.questions).toEqual([]);
+    expect(result.mandate!.contacts).toEqual([{ name: 'Emilio', email: 'emilio@gmail.com' }]);
+    // the model reads the address too
+    const messages = buildDraftMessages(ctx({ request }));
+    expect(JSON.stringify(messages)).toContain('emilio@gmail.com');
+  });
+});
+
+describe('the first email\'s subject', () => {
+  it('a subject that only says when is replaced by the matter\'s title', () => {
+    for (const weak of ['Today', 'today', 'Tomorrow', 'Re: Today', 'Fri, Nov 27', 'Next week', 'Hoy', 'Mañana', 'vie, 27 nov', 'Esta semana', '2026-11-27', '']) {
+      expect(weakSubject(weak)).toBe(true);
+    }
+    for (const good of ['Updated proposal', 'Meeting about the Q1 budget', 'Lunch tomorrow', 'Propuesta actualizada', 'Reunión del presupuesto']) {
+      expect(weakSubject(good)).toBe(false);
+    }
+    expect(firstSubject('Today', 'Updated proposal from Carlos')).toBe('Updated proposal from Carlos');
+    expect(firstSubject('Updated proposal', 'Proposal from Carlos')).toBe('Updated proposal');
+    // a title that says nothing either keeps the model's subject
+    expect(firstSubject('Today', 'Tomorrow')).toBe('Today');
+  });
+
+  it('the draft uses the title when the model wrote only a day', () => {
+    const normalized = normalizeProposal(proposal({ title: 'Updated proposal from Carlos', first_email: { subject: 'Today', text: 'Hello Carlos,\n\nCould you send the updated proposal?\n\nBest,' } }), ctx());
+    expect(normalized.firstEmail?.subject).toBe('Updated proposal from Carlos');
   });
 });

@@ -27,6 +27,8 @@ export interface OutboundEmail {
   to: string[];
   cc: string[];
   replyTo: string;
+  /** The name shown with the Reply-To address ("AI assistant for Ana Lopez"), so the contact sees it. */
+  replyToName?: string;
   subject: string;
   /** Body including the footer. */
   text: string;
@@ -44,6 +46,12 @@ export function bareAddress(header: string): string {
   return header.replace(/^.*<([^>]+)>$/, '$1');
 }
 
+/** The Reply-To header value: "Name" <address> when there is a name (cleaned like every display name). */
+export function replyToHeader(email: Pick<OutboundEmail, 'replyTo' | 'replyToName'>): string {
+  const name = (email.replyToName ?? '').replace(/["<>\\\r\n]/g, ' ').replace(/\s+/g, ' ').trim();
+  return name ? `"${name}" <${email.replyTo}>` : email.replyTo;
+}
+
 export function fromAddress(domain: string, localPart: string): string {
   return `${localPart}@${domain.toLowerCase()}`;
 }
@@ -58,9 +66,15 @@ export function newMessageId(matterId: string, domain: string, random: () => str
   return `<${matterId}.${random()}@${domain.toLowerCase()}>`;
 }
 
+/** A5: the owner's signature line (settings) under the assistant's name; nothing when empty. */
+export function signed(name: string, signature: string | undefined): string {
+  const line = (signature ?? '').replace(/[\r\n]+/g, ' ').trim();
+  return line ? `${name}\n${line}` : name;
+}
+
 /** The first email of a matter, exactly as it is sent (and as the draft shows it). */
 export function composeFirstEmail(input: {
-  matter: Pick<MatterDoc, 'mandate' | 'firstEmail' | 'ownerName' | 'ownerEmail' | 'replyToken'> & Partial<Pick<MatterDoc, 'sendFrom' | 'mailboxAddress'>>;
+  matter: Pick<MatterDoc, 'mandate' | 'firstEmail' | 'ownerName' | 'ownerEmail' | 'replyToken'> & Partial<Pick<MatterDoc, 'sendFrom' | 'mailboxAddress' | 'signature'>>;
   matterId: string;
   domain: string;
   fromLocalPart: string;
@@ -77,9 +91,10 @@ export function composeFirstEmail(input: {
     to: matter.mandate.contacts.map((c) => c.email),
     cc,
     replyTo: replyAddressFor(matter.replyToken, input.domain),
+    replyToName: senderName(matter.ownerName, language),
     subject: matter.firstEmail.subject,
     // the model ends with a closing ("Best,") and no name: code signs as the assistant
-    text: `${matter.firstEmail.text.trim()}\n${senderName(matter.ownerName, language)}\n\n${disclosureFooter(matter.ownerName, language)}`,
+    text: `${matter.firstEmail.text.trim()}\n${signed(senderName(matter.ownerName, language), matter.signature)}\n\n${disclosureFooter(matter.ownerName, language)}`,
     messageId: newMessageId(input.matterId, input.domain, input.random),
     inReplyTo: null,
     references: [],
@@ -93,7 +108,7 @@ export function composeFirstEmail(input: {
  * out); the body is the text before the signature.
  */
 export function composeMatterEmail(input: {
-  matter: Pick<MatterDoc, 'mandate' | 'ownerName' | 'replyToken'> & Partial<Pick<MatterDoc, 'sendFrom' | 'mailboxAddress'>>;
+  matter: Pick<MatterDoc, 'mandate' | 'ownerName' | 'replyToken'> & Partial<Pick<MatterDoc, 'sendFrom' | 'mailboxAddress' | 'signature'>>;
   matterId: string;
   uid: string;
   domain: string;
@@ -111,13 +126,16 @@ export function composeMatterEmail(input: {
 }): OutboundEmail {
   if (!input.matter.mandate) throw new Error('The matter has no mandate.');
   const language: Language = input.matter.mandate.language;
-  const name = senderName(input.matter.ownerName, language);
+  const sender = senderName(input.matter.ownerName, language);
+  const name = signed(sender, input.matter.signature);
   const footer = disclosureFooter(input.matter.ownerName, language);
   return {
-    from: fromHeader(input.matter, name, input.domain, input.fromLocalPart),
+    // the From name is the assistant's name only (the signature line is for the body)
+    from: fromHeader(input.matter, sender, input.domain, input.fromLocalPart),
     to: input.to,
     cc: input.cc,
     replyTo: replyAddressFor(input.matter.replyToken, input.domain),
+    replyToName: sender,
     subject: input.subject,
     text: `${input.body.trim()}
 ${name}
@@ -217,7 +235,7 @@ export function postmarkPayload(email: OutboundEmail, messageStream: string): Re
     From: email.from,
     To: email.to.join(', '),
     ...(email.cc.length ? { Cc: email.cc.join(', ') } : {}),
-    ReplyTo: email.replyTo,
+    ReplyTo: replyToHeader(email),
     Subject: email.subject,
     TextBody: email.text,
     MessageStream: messageStream,

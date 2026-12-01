@@ -60,7 +60,9 @@ import {
   withModelCall,
   type ForwardedEmail,
   type MatterDoc,
+  type MatterMessage,
 } from './model';
+import { prefsOf, requireConsent } from './settings';
 import type { InboundMarker, MatterStore } from './store';
 import { ownerDisplayName } from './text';
 
@@ -202,12 +204,29 @@ function str(value: unknown): string {
  * reply, inbound.ts replyText); an HTML body that hides text is read from its visible text.
  */
 export function parseForward(payload: unknown, outerSubject: string): ParsedForward | null {
+  return parseForwardText(forwardBody(payload), outerSubject);
+}
+
+function forwardBody(payload: unknown): string {
   const root = typeof payload === 'object' && payload !== null ? (payload as Record<string, unknown>) : {};
   const html = str(root.HtmlBody);
   const textBody = str(root.TextBody);
   // in HTML a line break in the source is only a space (Outlook writes one after every <br>)
   const text = html && (hasHiddenHtml(html) || !textBody.trim()) ? htmlToText(html.replace(/\s+/g, ' '), { keepQuotes: true }) : textBody;
-  return parseForwardText(text.slice(0, 200_000), outerSubject);
+  return text.slice(0, 200_000);
+}
+
+/** Fwd:, FW:, RV:, ENC: or TR: on the subject (after any Re:). */
+const FORWARD_SUBJECT = /^\s*(?:(?:re|aw)\s*:\s*)*(?:fwd?|rv|enc|tr)\s*:/i;
+/** The line Gmail and Apple Mail write above a forwarded message (never above a reply). */
+const FORWARD_LINE = /^\s*(?:-{2,}\s*(?:forwarded message|mensaje reenviado)\s*-{2,}|begin forwarded message:?|inicio del mensaje reenviado:?)\s*$/im;
+
+/**
+ * A forward, not a reply. Outlook writes the same From/Sent/To/Subject block above the quote of
+ * every reply, so the block alone does not tell; the subject or a forward line does.
+ */
+export function looksForwarded(subject: string, payload: unknown): boolean {
+  return FORWARD_SUBJECT.test(subject) || FORWARD_LINE.test(forwardBody(payload));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -384,6 +403,65 @@ export async function receiveForward(email: InboundEmail, payload: unknown, mark
   return 'watch';
 }
 
+/**
+ * A5, "Add an email to this matter": the owner forwards an email of the conversation to the
+ * matter's own address from the connected mailbox. The same checks as a forward to watch (the
+ * owner's mailbox, DKIM aligned); then the newest forwarded message joins the matter as an email
+ * from the sender its wrapper names, marked as forwarded and NOT verified (auth 'unverified'), so
+ * the usual read makes a card and nothing is ever sent automatically because of it. null: not a
+ * verified forward from the owner's mailbox; the webhook stores the email as usual.
+ */
+export async function receiveIntoMatter(
+  email: InboundEmail,
+  payload: unknown,
+  marker: InboundMarker,
+  match: { uid: string; matterId: string },
+  matter: MatterDoc,
+  deps: WatchInboundDeps & { addInbound: MatterStore['addInboundMessage'] },
+): Promise<InboundOutcome | null> {
+  const from = email.from.email.trim().toLowerCase();
+  const owners = await deps.mailboxOwners(from);
+  if (owners.length !== 1 || owners[0] !== match.uid || email.autoReply) return null;
+  // the owner's own reply to the matter's address is their message, not a forward
+  if (!looksForwarded(email.subject, payload)) return null;
+  const now = deps.now();
+  const auth = deps.checkSender ? await deps.checkSender({ raw: email.raw, from: email.from.email, spf: email.spf, priority: true, now }) : null;
+  if (auth?.verdict !== 'trusted') return null;
+  const parsed = parseForward(payload, email.subject);
+  const sender = parsed?.from.email && parsed.from.email !== from && !isOwnDomain(parsed.from.email, deps.domain) ? parsed.from.email : null;
+  if (!parsed || !sender || !parsed.text) return null;
+  const nowIso = now.toISOString();
+  const role = matter.mandate?.contacts.some((c) => c.email.toLowerCase() === sender) ? 'contact' : 'other';
+  const message: MatterMessage = {
+    direction: 'inbound',
+    status: 'received',
+    rfcMessageId: `<forwarded.${email.providerId}@postmark>`,
+    inReplyTo: null,
+    references: [],
+    from: { name: parsed.from.name, email: sender },
+    to: [],
+    cc: [],
+    subject: parsed.subject.slice(0, MATTER_LIMITS.subjectChars),
+    text: parsed.text,
+    at: nowIso,
+    providerId: email.providerId,
+    // the forward is the owner's; what it quotes is not verified: read, never answered automatically
+    auth: { verdict: 'unverified', fromAligned: false, spf: email.spf, arcTrusted: false, reason: 'forwarded_by_owner' },
+    senderRole: role,
+    autoReply: false,
+    attachments: [],
+    readState: matter.status === 'active' ? 'none' : 'skipped',
+    readAttempts: 0,
+    readClaimedAt: null,
+    readOutcome: null,
+  };
+  const label = parsed.from.name ? `${parsed.from.name} <${sender}>` : sender;
+  const outcome = await deps.addInbound(match.uid, match.matterId, message, event('email_received', nowIso, `${label} (forwarded by you)`), marker);
+  if (outcome === 'duplicate') return 'duplicate';
+  logger.info('matters.forward_added', { uid: match.uid, matterId: match.matterId, role });
+  return 'stored';
+}
+
 // ---------------------------------------------------------------------------------------------
 // matterWatch
 // ---------------------------------------------------------------------------------------------
@@ -475,6 +553,7 @@ async function watchAction(callerIn: MatterCaller | null, data: unknown, deps: M
   }
   const caller = requireCaller(callerIn, deps);
   if (!isValidTimeZone(request.timeZone)) throw matterError('invalid_request');
+  await requireConsent(caller.uid, deps);
   const store = deps.watches;
   if (!store) throw matterError('not_configured');
   const now = deps.now();
@@ -514,6 +593,7 @@ async function draftFromCard(caller: MatterCaller, card: WatchRecord, language: 
   const ownerEmail = verifiedEmail(caller);
   const ownerName = ownerDisplayName(caller.name, deps.domain);
   const mailbox = await defaultMailbox(caller.uid, deps);
+  const prefs = await prefsOf(caller.uid, deps);
   const thread: ForwardedEmail = card.forwarded;
   const requestText = card.note.trim() || DEFAULT_REQUEST[language === 'es' ? 'es' : 'en'];
   const now = deps.now();
@@ -521,7 +601,7 @@ async function draftFromCard(caller: MatterCaller, card: WatchRecord, language: 
   const result = await runDraft(
     deps,
     caller.uid,
-    { request: requestText, language, timeZone, ownerName, ownerEmail, now, domain: deps.domain, thread },
+    { request: requestText, language, timeZone, ownerName, ownerEmail, now, domain: deps.domain, thread, defaults: prefs },
     (t) => {
       tokens = t;
     },
@@ -535,7 +615,7 @@ async function draftFromCard(caller: MatterCaller, card: WatchRecord, language: 
     source: 'text',
     ownerName,
     ownerEmail,
-    ...draftFields(result, ownerEmail, language, schedulingFor(result.mandate, deps), mailbox),
+    ...draftFields(result, ownerEmail, language, schedulingFor(result.mandate, deps), mailbox, prefs.signature),
     usage: withModelCall(EMPTY_USAGE, tokens),
     mandateVersion: 1,
     confirmedHash: null,
