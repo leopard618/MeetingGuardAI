@@ -54,7 +54,9 @@
     "deleteMessageSeriesGoogle": "Cette réunion se répète : toute la série et ses alertes seront supprimées. Si la synchronisation Google Calendar est activée, la série est aussi retirée de Google Calendar et les invités sont prévenus.",
     "debrief": "Faire le bilan de cette réunion",
     "leaveReminder_one": "Rappel pour partir : {{count}} minute avant",
-    "leaveReminder_other": "Rappel pour partir : {{count}} minutes avant"
+    "leaveReminder_other": "Rappel pour partir : {{count}} minutes avant",
+    "stopReminders": "Arrêter les rappels de cette réunion",
+    "remindersStopped": "Rappels arrêtés pour cette réunion."
   },
   "form": {
     "title": "Titre",

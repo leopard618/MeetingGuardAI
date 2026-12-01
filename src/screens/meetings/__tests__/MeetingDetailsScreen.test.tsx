@@ -17,6 +17,15 @@ jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { sh
 // The attachments section has its own tests (src/screens/attachments/__tests__).
 // M14: the guest replies section has its own tests and reads Firestore.
 jest.mock('../MeetingGuestReplies', () => ({ MeetingGuestReplies: () => null }));
+// 1.7.1 Stop reminders: the alert engine (expo-notifications) is not loaded here.
+const mockStopReminders = jest.fn();
+const mockStopped = new Set<string>();
+jest.mock('../../../services/alerts', () => ({
+  alertEngine: {
+    isStopped: (meetingId: string, startAt: string) => mockStopped.has(`${meetingId}@${Date.parse(startAt)}`),
+    stopReminders: (...args: unknown[]) => mockStopReminders(...args),
+  },
+}));
 jest.mock('../../attachments/MeetingAttachmentsSection', () => {
   const { Text: MockText } = jest.requireActual('react-native');
   return { MeetingAttachmentsSection: ({ meetingId }: { meetingId: string }) => <MockText testID={`attachments-${meetingId}`} /> };
@@ -493,15 +502,51 @@ describe('Directions (1.7.1)', () => {
     await waitFor(() => expect(openURL).toHaveBeenCalledWith(`https://maps.apple.com/?daddr=${encodeURIComponent('Av. Paulista 1578, São Paulo')}&dirflg=d`));
   });
 
-  it('has no Directions button for a conference label or a meeting without a place', async () => {
+  it('has no Directions button for a conference label', async () => {
     mockMeeting = meeting({ location: { type: 'physical', address: 'Microsoft Teams Meeting', virtualUrl: null } });
     await renderDetails();
     expect(screen.getByText('Microsoft Teams Meeting')).toBeTruthy();
     expect(screen.queryByTestId('meeting-directions')).toBeNull();
+  });
 
-    screen.unmount();
+  it('has no Directions button for a meeting without a place', async () => {
     mockMeeting = meeting({ location: null });
     await renderDetails();
     expect(screen.queryByTestId('meeting-directions')).toBeNull();
+  });
+});
+
+describe('Stop reminders (1.7.1)', () => {
+  beforeEach(() => {
+    // Earlier tests leave a fake clock behind; these need the real one.
+    jest.useRealTimers();
+    mockStopReminders.mockReset();
+    mockStopReminders.mockResolvedValue(undefined);
+    mockStopped.clear();
+  });
+
+  it('stops the remaining reminders of an upcoming meeting', async () => {
+    const startAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+    mockMeeting = meeting({ startAt });
+    await renderDetails();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('meeting-stop-reminders'));
+    });
+    expect(mockStopReminders).toHaveBeenCalledWith('m1', startAt, 60);
+    expect(await screen.findByTestId('meeting-reminders-stopped')).toBeTruthy();
+  });
+
+  it('shows the stopped state', async () => {
+    const startAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString();
+    mockStopped.add(`m1@${Date.parse(startAt)}`);
+    mockMeeting = meeting({ startAt });
+    await renderDetails();
+    expect(screen.getByTestId('meeting-reminders-stopped')).toBeTruthy();
+  });
+
+  it('has no Stop reminders button for a past meeting', async () => {
+    mockMeeting = meeting({ startAt: '2020-01-01T10:00:00.000Z' });
+    await renderDetails();
+    expect(screen.queryByTestId('meeting-stop-reminders')).toBeNull();
   });
 });

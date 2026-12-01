@@ -168,6 +168,7 @@ function ActiveAlerts({ alerts }: { alerts: ActiveAlertView[] }): ReactElement {
           onDetails={() => actions.details(medium)}
           onRunningLate={medium.meeting ? () => actions.runningLate(medium) : null}
           onDirections={medium.directionsTo ? () => actions.directions(medium) : null}
+          onStop={medium.kind === 'followup' ? null : () => actions.resolve(medium, 'stop')}
         />
       ) : null}
       {light && lightDisplay ? (
@@ -195,6 +196,7 @@ function ActiveAlerts({ alerts }: { alerts: ActiveAlertView[] }): ReactElement {
           onDetails={() => actions.details(max)}
           onRunningLate={max.meeting ? () => actions.runningLate(max) : null}
           onDirections={max.directionsTo ? () => actions.directions(max) : null}
+          onStop={max.kind === 'followup' ? null : () => actions.resolve(max, 'stop')}
         />
       ) : null}
     </View>

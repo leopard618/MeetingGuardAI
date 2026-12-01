@@ -30,6 +30,8 @@ export interface MediumAlertBannerProps {
   onRunningLate: (() => void) | null;
   /** 1.7.1: the route in the chosen maps app (null when the meeting has no real place). */
   onDirections: (() => void) | null;
+  /** 1.7.1: silences this occurrence's remaining reminders (null for follow-ups). */
+  onStop: (() => void) | null;
 }
 
 /** Soft dot/card pulse; stays still when the system asks for reduced motion. */
@@ -54,7 +56,7 @@ function usePulse(): Animated.Value {
 }
 
 export function MediumAlertBanner(props: MediumAlertBannerProps): ReactElement {
-  const { display, snoozeMinutes, feedback, onAcknowledge, onSnooze, onJoin, onDetails, onRunningLate, onDirections } = props;
+  const { display, snoozeMinutes, feedback, onAcknowledge, onSnooze, onJoin, onDetails, onRunningLate, onDirections, onStop } = props;
   const t = useT();
   const insets = useSafeAreaInsets();
   const pulse = usePulse();
@@ -162,6 +164,16 @@ export function MediumAlertBanner(props: MediumAlertBannerProps): ReactElement {
               testID="alert-running-late"
             >
               <Text style={styles.secondaryText}>{t('alerts:buttons.runningLate')}</Text>
+            </Pressable>
+          ) : null}
+          {onStop ? (
+            <Pressable
+              style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}
+              onPress={once(onStop)}
+              accessibilityRole="button"
+              testID="alert-stop"
+            >
+              <Text style={styles.secondaryText}>{t('alerts:buttons.stop')}</Text>
             </Pressable>
           ) : null}
         </View>

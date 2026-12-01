@@ -77,7 +77,8 @@
     "open": "Öffnen",
     "snooze_one": "{{count}} Min. schlummern",
     "snooze_other": "{{count}} Min. schlummern",
-    "assistant": "Assistent öffnen"
+    "assistant": "Assistent öffnen",
+    "stop": "Erinnerungen stoppen"
   },
   "when": {
     "startsIn": "Beginnt {{lead}}",
@@ -117,7 +118,8 @@
     "runningLate": "Ich verspäte mich",
     "minimize": "Minimieren",
     "dismiss": "Schließen",
-    "openAssistant": "Assistent öffnen"
+    "openAssistant": "Assistent öffnen",
+    "stop": "Erinnerungen stoppen"
   },
   "voice": {
     "upcoming": "Achtung. Ihre Besprechung {{title}} beginnt {{lead}}, um {{time}}.",

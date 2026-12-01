@@ -77,7 +77,8 @@
     "open": "Ouvrir",
     "snooze_one": "Reporter {{count}} min",
     "snooze_other": "Reporter {{count}} min",
-    "assistant": "Ouvrir l'assistant"
+    "assistant": "Ouvrir l'assistant",
+    "stop": "Arrêter les rappels"
   },
   "when": {
     "startsIn": "Commence {{lead}}",
@@ -117,7 +118,8 @@
     "runningLate": "Je suis en retard",
     "minimize": "Réduire",
     "dismiss": "Ignorer",
-    "openAssistant": "Ouvrir l'assistant"
+    "openAssistant": "Ouvrir l'assistant",
+    "stop": "Arrêter les rappels"
   },
   "voice": {
     "upcoming": "Attention. Votre réunion {{title}} commence {{lead}}, à {{time}}.",

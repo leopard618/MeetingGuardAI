@@ -54,7 +54,9 @@
     "deleteMessageSeriesGoogle": "Diese Besprechung wiederholt sich: Die gesamte Serie und ihre Alarme werden gelöscht. Ist die Synchronisierung mit Google Calendar aktiv, wird die Serie auch aus Google Calendar entfernt und die Gäste werden benachrichtigt.",
     "debrief": "Besprechung auswerten",
     "leaveReminder_one": "Erinnerung zum Aufbruch: {{count}} Minute vorher",
-    "leaveReminder_other": "Erinnerung zum Aufbruch: {{count}} Minuten vorher"
+    "leaveReminder_other": "Erinnerung zum Aufbruch: {{count}} Minuten vorher",
+    "stopReminders": "Erinnerungen für diese Besprechung stoppen",
+    "remindersStopped": "Erinnerungen für diese Besprechung gestoppt."
   },
   "form": {
     "title": "Titel",

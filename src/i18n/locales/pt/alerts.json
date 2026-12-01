@@ -77,7 +77,8 @@
     "open": "Abrir",
     "snooze_one": "Adiar {{count}} min",
     "snooze_other": "Adiar {{count}} min",
-    "assistant": "Abrir assistente"
+    "assistant": "Abrir assistente",
+    "stop": "Parar lembretes"
   },
   "when": {
     "startsIn": "Começa {{lead}}",
@@ -117,7 +118,8 @@
     "runningLate": "Vou me atrasar",
     "minimize": "Minimizar",
     "dismiss": "Dispensar",
-    "openAssistant": "Abrir assistente"
+    "openAssistant": "Abrir assistente",
+    "stop": "Parar lembretes"
   },
   "voice": {
     "upcoming": "Atenção. Sua reunião {{title}} começa {{lead}}, às {{time}}.",

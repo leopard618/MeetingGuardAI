@@ -54,7 +54,9 @@
     "deleteMessageSeriesGoogle": "This meeting repeats: the whole series and its alerts will be deleted. If Google Calendar sync is on, the series is also removed from Google Calendar and guests are notified.",
     "debrief": "Debrief this meeting",
     "leaveReminder_one": "Reminder to leave: {{count}} minute before",
-    "leaveReminder_other": "Reminder to leave: {{count}} minutes before"
+    "leaveReminder_other": "Reminder to leave: {{count}} minutes before",
+    "stopReminders": "Stop reminders for this meeting",
+    "remindersStopped": "Reminders stopped for this meeting."
   },
   "form": {
     "title": "Title",

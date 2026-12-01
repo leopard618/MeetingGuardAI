@@ -35,7 +35,8 @@ import { recurrenceSummary } from '../../services/ai/recurrenceText';
 import { useAuth } from '../../services/auth';
 import { useCalendarStatus } from '../../services/calendar';
 import { meetingRepository, useMeeting, usePreferences } from '../../services/data';
-// The pure planner rule only (the alerts barrel loads the notification engine).
+import { alertEngine } from '../../services/alerts';
+// The pure planner rule only.
 import { leaveReminderMinutes } from '../../services/alerts/plan';
 import { directionsAddress, useOpenDirections } from '../../services/directions';
 import { useZoomStatus, zoomService } from '../../services/zoom';
@@ -156,6 +157,27 @@ function MeetingDetails({
   // M9: the live row (the meeting, or the next live occurrence of a series) for Running late / End now.
   const liveRow = useMemo(() => resolveRunningLateMeeting(meeting, null, now), [meeting, now]);
   const running = liveRow !== null && isRunningNow(liveRow, now);
+  // 1.7.1 "Stop reminders": the live row's remaining reminders, before it starts (alerts on).
+  const stopTarget =
+    liveRow !== null && preferences.alertEnabled && meeting.status === 'scheduled' && Date.parse(liveRow.startAt) > now.getTime() ? liveRow : null;
+  const [stoppedAt, setStoppedAt] = useState<string | null>(null);
+  const remindersStopped =
+    stopTarget !== null && (stoppedAt === stopTarget.startAt || alertEngine.isStopped(meeting.id, stopTarget.startAt));
+  const stopReminders = (): void => {
+    if (stopTarget === null) return;
+    const { startAt, durationMinutes } = stopTarget;
+    alertEngine
+      .stopReminders(meeting.id, startAt, durationMinutes)
+      .then(() => {
+        setStoppedAt(startAt);
+        Toast.show({ type: 'success', text1: t('meetings:details.remindersStopped') });
+      })
+      .catch((caught: unknown) => {
+        const error = toAppError(caught);
+        log.warn('could not stop the reminders', error.code);
+        Toast.show({ type: 'error', text1: t(errorMessageKey(error.code)) });
+      });
+  };
   const [ending, setEnding] = useState(false);
   const endNow = (): void => {
     if (liveRow === null) return;
@@ -543,6 +565,24 @@ function MeetingDetails({
           >
             {t('meetings:runningLate.title')}
           </MGButton>
+          {stopTarget !== null ? (
+            remindersStopped ? (
+              <Text variant="bodyMedium" style={[styles.actionButton, { color: colors.onSurfaceVariant }]} testID="meeting-reminders-stopped">
+                {t('meetings:details.remindersStopped')}
+              </Text>
+            ) : (
+              <MGButton
+                variant="outline"
+                icon="bell-off-outline"
+                onPress={stopReminders}
+                style={styles.actionButton}
+                disabled={deleting}
+                testID="meeting-stop-reminders"
+              >
+                {t('meetings:details.stopReminders')}
+              </MGButton>
+            )
+          ) : null}
           {running ? (
             <MGButton variant="outline" icon="stop-circle-outline" onPress={endNow} style={styles.actionButton} loading={ending} disabled={deleting || ending} testID="meeting-end-now">
               {t('meetings:endNow.button')}

@@ -26,6 +26,15 @@ also the OTA runtime version.
   meeting (stored sparsely: absent while it uses the default) and `defaultTravelMinutes` on the
   preferences, both 0 to 240, allowed and validated by firestore.rules (deploy the rules from v2
   BEFORE the 1.7.1 store release; until then a chosen travel time waits in the outbox).
+- **Stop reminders** (December 1): silences the remaining reminders of one meeting occurrence
+  (the post-meeting follow-up stays). On the Maximum alert, the Medium banner, the notification
+  (a "Stop reminders" action, which takes the place of "Open": Android shows three actions and
+  the tap already opens the meeting) and the meeting details (for the next occurrence that has not
+  started). The mark is saved on the device in the alert registry, keyed by meeting and start
+  time, so it survives a restart and also works from the Android background task with the app
+  closed; it expires when the meeting ends, and a meeting moved to another time rings again. The
+  occurrence's pending notifications, its snooze and its full-screen alarms are cancelled. No
+  server or rules change. Texts in en, es, pt, fr and de.
 
 ## [Unreleased] - WhatsApp messages in Portuguese, French and German (server, deployed December 1, 2026)
 

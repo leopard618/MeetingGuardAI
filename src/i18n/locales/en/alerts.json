@@ -77,7 +77,8 @@
     "open": "Open",
     "snooze_one": "Snooze {{count}} min",
     "snooze_other": "Snooze {{count}} min",
-    "assistant": "Open assistant"
+    "assistant": "Open assistant",
+    "stop": "Stop reminders"
   },
   "when": {
     "startsIn": "Starts {{lead}}",
@@ -117,7 +118,8 @@
     "runningLate": "Running late",
     "minimize": "Minimize",
     "dismiss": "Dismiss",
-    "openAssistant": "Open assistant"
+    "openAssistant": "Open assistant",
+    "stop": "Stop reminders"
   },
   "voice": {
     "upcoming": "Attention. Your meeting {{title}} starts {{lead}}, at {{time}}.",

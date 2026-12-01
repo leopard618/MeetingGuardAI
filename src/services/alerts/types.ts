@@ -197,7 +197,8 @@ export interface ActiveAlertView extends ActiveAlert {
   prefs: AlertPresentationPrefs;
 }
 
-export type ResolveAction = 'acknowledge' | 'snooze' | 'open';
+/** 'stop' (1.7.1): acknowledge and silence the occurrence's remaining reminders. */
+export type ResolveAction = 'acknowledge' | 'snooze' | 'open' | 'stop';
 
 // ---------------------------------------------------------------------------------------------
 // Ports

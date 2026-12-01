@@ -398,6 +398,11 @@ export const NOTIFICATION_ACTIONS = {
   snooze: 'mg-snooze',
   /** Opens the assistant in follow-up mode (opensAppToForeground: true). */
   assistant: 'mg-assistant',
+  /**
+   * 1.7.1: stops the remaining reminders of this meeting occurrence (opensAppToForeground: false;
+   * Android background task, like the snoozes). Never routed by navigation.
+   */
+  stop: 'mg-stop',
 } as const;
 
 /**
