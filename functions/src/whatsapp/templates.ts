@@ -86,14 +86,15 @@ export const TEMPLATES: Readonly<Record<OutboundKind, TemplateDefinition>> = {
         buttons: ['Ver meu dia'],
       },
       fr: {
-        header: 'Votre journée',
-        body: 'Voici votre agenda du jour dans Meeting Guard AI: {{1}}. Tâches: {{2}}.\n\nTouchez "Voir ma journée" pour la liste complète avec les heures et les lieux.',
+        // fr and de reworded at submission (Dec 2026): Meta's check flagged the first French text as Marketing.
+        header: 'Votre agenda du jour',
+        body: 'Votre agenda Meeting Guard AI pour aujourd\'hui: {{1}}. Tâches: {{2}}.\n\nVous recevez ce message car vous avez activé l\'agenda quotidien. Touchez "Voir ma journée" pour la liste complète avec les heures et les lieux.',
         footer: FOOTER.fr,
         buttons: ['Voir ma journée'],
       },
       de: {
-        header: 'Ihr Tag',
-        body: 'Hier ist Ihre Agenda für heute von Meeting Guard AI: {{1}}. Aufgaben: {{2}}.\n\nTippen Sie auf "Mein Tag", um die vollständige Liste mit Zeiten und Orten zu sehen.',
+        header: 'Ihre Agenda für heute',
+        body: 'Ihre Meeting Guard AI Agenda für heute: {{1}}. Aufgaben: {{2}}.\n\nSie erhalten diese Nachricht, weil Sie die tägliche Agenda eingeschaltet haben. Tippen Sie auf "Mein Tag", um die vollständige Liste mit Zeiten und Orten zu sehen.',
         footer: FOOTER.de,
         buttons: ['Mein Tag'],
       },

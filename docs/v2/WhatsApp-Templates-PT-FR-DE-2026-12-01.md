@@ -50,15 +50,15 @@ Buttons: 1. `Ver meu dia`
 Header:
 
 ```text
-Votre journée
+Votre agenda du jour
 ```
 
 Body:
 
 ```text
-Voici votre agenda du jour dans Meeting Guard AI: {{1}}. Tâches: {{2}}.
+Votre agenda Meeting Guard AI pour aujourd'hui: {{1}}. Tâches: {{2}}.
 
-Touchez "Voir ma journée" pour la liste complète avec les heures et les lieux.
+Vous recevez ce message car vous avez activé l'agenda quotidien. Touchez "Voir ma journée" pour la liste complète avec les heures et les lieux.
 ```
 
 Samples:
@@ -75,15 +75,15 @@ Buttons: 1. `Voir ma journée`
 Header:
 
 ```text
-Ihr Tag
+Ihre Agenda für heute
 ```
 
 Body:
 
 ```text
-Hier ist Ihre Agenda für heute von Meeting Guard AI: {{1}}. Aufgaben: {{2}}.
+Ihre Meeting Guard AI Agenda für heute: {{1}}. Aufgaben: {{2}}.
 
-Tippen Sie auf "Mein Tag", um die vollständige Liste mit Zeiten und Orten zu sehen.
+Sie erhalten diese Nachricht, weil Sie die tägliche Agenda eingeschaltet haben. Tippen Sie auf "Mein Tag", um die vollständige Liste mit Zeiten und Orten zu sehen.
 ```
 
 Samples:
