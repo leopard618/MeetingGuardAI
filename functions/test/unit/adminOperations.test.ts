@@ -31,7 +31,7 @@ describe('adminGetWhatsapp panel', () => {
     const task = panel.templates.find((t) => t.name === 'mg_task_reminder_v1' && t.language === 'en')!;
     expect(task.usable).toBe(true);
     expect(panel.templates.filter((t) => t.usable)).toHaveLength(1);
-    expect(panel.templates).toHaveLength(14);
+    expect(panel.templates).toHaveLength(35);
   });
 });
 

@@ -12,7 +12,7 @@ import type { AppLanguage } from '../shared/aiContract';
 import { dayRangeUtc, isValidTimeZone, todayInZone } from '../shared/time';
 import type { TaskStore } from './executor';
 import { MAX_TEXT_CHARS, type WhatsappSender } from './send';
-import { atTime, parseTap, templateLanguageOf, type TapAction } from './templates';
+import { hourMinute, parseTap, type TapAction } from './templates';
 import { fill, outboundTexts } from './outboundTexts';
 import { newSend, type OutboundStore, type SendRecord, type SendStatus } from './outboundStore';
 import { renderDayList, userZone, type OutboundReader } from './outbound';
@@ -78,7 +78,7 @@ async function route(action: TapAction, send: SendRecord, phone: string, uid: st
         // A series shows once per occurrence; formatMeetingForShare shows the master's time, so
         // occurrences get their own line instead.
         if (item.occurrenceDate !== null) {
-          const time = item.allDay ? '' : ` ${atTime(templateLanguageOf(language), new Date(item.startAt), zone).replace(/^(at|a las|a la) /, '')}`;
+          const time = item.allDay ? '' : ` ${hourMinute(new Date(item.startAt), zone).text}`;
           blocks.push(`*${item.title}*${time}`);
           continue;
         }
@@ -153,7 +153,7 @@ async function route(action: TapAction, send: SendRecord, phone: string, uid: st
       );
       const [prefs, { record }] = await Promise.all([deps.reader.prefs(uid), deps.store.getMessages(uid)]);
       const zone = userZone(record, prefs) ?? (isValidTimeZone(task.timezone) ? task.timezone : 'UTC');
-      const time = atTime(templateLanguageOf(language), dueAt, zone).replace(/^(at|a las|a la) /, '');
+      const time = hourMinute(dueAt, zone).text;
       await say(deps, phone, fill(texts.remindAgain, { time }));
       return { handled: true };
     }
