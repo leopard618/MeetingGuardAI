@@ -57,7 +57,7 @@ export function fromAddress(domain: string, localPart: string): string {
 }
 
 /** A4 part 2: the From of a matter's email: the owner's mailbox, or the assistant's address. */
-function fromHeader(matter: Partial<Pick<MatterDoc, 'sendFrom' | 'mailboxAddress'>>, name: string, domain: string, localPart: string): string {
+export function fromHeader(matter: Partial<Pick<MatterDoc, 'sendFrom' | 'mailboxAddress'>>, name: string, domain: string, localPart: string): string {
   const mailbox = mailboxOf(matter);
   return mailbox ?? `"${name}" <${fromAddress(domain, localPart)}>`;
 }

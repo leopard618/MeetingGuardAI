@@ -67,7 +67,7 @@ import {
   type MatterCaller,
   type MatterDeps,
 } from './handlers';
-import { INACTIVE_RECIPIENT_CODE, UNCERTAIN_SEND_KINDS, EmailSendError, composeMatterEmail, fromAddress, newMessageId, senderFor, type OutboundEmail } from './email';
+import { INACTIVE_RECIPIENT_CODE, UNCERTAIN_SEND_KINDS, EmailSendError, composeMatterEmail, fromHeader, newMessageId, senderFor, type OutboundEmail } from './email';
 import { claimSend } from './allowance';
 import { COST_RATES, spendAllows } from './cost';
 import { guardReply } from './guard';
@@ -93,9 +93,8 @@ import {
   withModelCall,
 } from './model';
 import { autoSendDecision, decideRead, parseAssessment, readDataChars, readRequest, type CardSpec, type ProposalSpec, type SchedulingIntent } from './read';
-import { readClockTimes } from '../commitments/due';
 import { allowedRanges, fitSlot, loadBusy, offerSlots, searchBounds, type SlotFit, type TimeRange } from './availability';
-import { readRangeOf, resolvePick } from './scheduling';
+import { readMeetingTimes, readRangeOf, resolvePick } from './scheduling';
 import { followUpDueAt, inWorkingHours, nextActionAt, nextWorkingSlot } from './schedule';
 import { checkSend } from './sendCheck';
 import { prefsOf, runDailySummaries, workingHoursOf } from './settings';
@@ -293,7 +292,7 @@ async function readOwnerTime(ref: MessageRef, message: StoredMessage, matter: Ma
   }
   const decision = decideRead({ assessment: parseAssessment(args), matter, email: message, contactName: contact.name });
   const intent = decision.scheduling?.kind === 'pick' ? decision.scheduling : null;
-  const slot = intent ? resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone: mandate.timeZone, durationMinutes: meeting.durationMinutes }) : null;
+  const slot = intent ? resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone: mandate.timeZone, durationMinutes: meeting.durationMinutes, within: planDays(mandate, now) }) : null;
   let card: CardSpec | null = null;
   if (intent && slot) {
     // the owner chose it, so only "free and still ahead" counts (as when they book a card)
@@ -498,30 +497,69 @@ async function planScheduling(input: {
   const busy = await loadBusy(deps.meetings, input.uid, fromMs, toMs);
   // A5: the owner's working hours and days (settings)
   const allowed = allowedRanges(meeting, zone, fromMs, toMs, workingHoursOf(await prefsOf(input.uid, deps)));
+  const within = planDays(mandate, now);
   // free times to offer, kept to when the contact would like to meet (readRange), if they said
-  const offer = async (range: TimeRange | null): Promise<SchedulePlan> => {
+  const offer = async (said: TimeRange | null): Promise<SchedulePlan> => {
+    // only the days inside the plan: "el próximo viernes" (this Friday or the next) with the plan
+    // ending this Friday is ONE day, so it gets a choice of times that day, not one time (Dec 2)
+    const inside = said?.dates?.filter((date) => date >= within.from && date <= within.to) ?? null;
+    const range = said && inside && inside.length > 0 ? { ...said, dates: inside } : said;
     const { slots, nearest } = offerSlots({ busy, allowed, durationMinutes: meeting.durationMinutes, zone, count: MATTER_LIMITS.maxOfferedSlots, range, fromMs, toMs });
     if (slots.length === 0) return { kind: 'card', card: { kind: 'time_proposal', reason: 'no_free_time', quote: null } };
     const body = offerTimesText({ contactName: input.contact.name, ownerName: matter.ownerName, slots, durationMinutes: meeting.durationMinutes, timeZone: zone, language: mandate.language, nearest });
     const reply = await prepareReply({ ...input, contactEmail: input.contact.email, body, autoAllowed: autoScheduling(matter, deps), offers: slots });
     return { kind: 'offer', reply };
   };
-  if (intent.kind === 'offer') return offer(readRangeOf([intent.words, intent.quote], message.at, zone));
-  const slot = resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone, durationMinutes: meeting.durationMinutes });
+  let slot: Slot | null;
+  let cardQuote = quote;
+  if (intent.kind === 'offer') {
+    // client test of December 2: "Puede ser el próximo viernes a las 12 del día" is ONE day and ONE
+    // clock time, so it is a proposed time even when the read calls it a request for times: it is
+    // checked and booked (or becomes a card), never answered with a list of other times
+    const proposed = proposedTime([intent.words, intent.quote], { emailAt: message.at, zone, durationMinutes: meeting.durationMinutes, within });
+    if (!proposed) return offer(readRangeOf([intent.words, intent.quote], message.at, zone));
+    slot = proposed;
+    cardQuote = intent.quote ?? intent.words;
+  } else {
+    slot = resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone, durationMinutes: meeting.durationMinutes, within });
+    // the whole sentence, when the time words alone miss the day or the clock time
+    if (!slot && intent.choice === null) slot = proposedTime([intent.quote], { emailAt: message.at, zone, durationMinutes: meeting.durationMinutes, within });
+  }
   if (!slot) {
     // a day without a clock time ("Tuesday works", "next week is fine"): free times that day
     const texts = [intent.words, intent.quote];
-    const noClock = texts.every((text) => !text || readClockTimes(text).length === 0);
-    const range = intent.choice === null && !matter.booking && noClock ? readRangeOf(texts, message.at, zone) : null;
+    const noClock = texts.every((text) => !text || readMeetingTimes(text).length === 0);
+    const range = intent.kind === 'pick' && intent.choice === null && !matter.booking && noClock ? readRangeOf(texts, message.at, zone) : null;
     if (range) return offer(range);
     return { kind: 'card', card: { kind: 'time_proposal', reason: 'unclear_time', quote } };
   }
-  if (matter.booking) return { kind: 'card', card: { kind: 'time_proposal', reason: 'other', quote, slot } };
-  const fit = fitSlot(slot, { busy, allowed, fromMs, endsAtMs: Date.parse(mandate.endsAt) });
-  if (fit !== 'ok') return { kind: 'card', card: { kind: 'time_proposal', reason: fit, quote, slot } };
-  if (!autoScheduling(matter, deps)) return { kind: 'card', card: { kind: 'time_proposal', reason: 'ask_before_booking', quote, slot } };
-  if (message.auth?.verdict !== 'trusted') return { kind: 'card', card: { kind: 'time_proposal', reason: 'unverified_sender', quote, slot } };
-  return { kind: 'book', slot };
+  const start = Date.parse(slot.start);
+  const picked = matter.offeredSlots.find((s) => Date.parse(s.start) === start) ?? slot;
+  if (matter.booking) return { kind: 'card', card: { kind: 'time_proposal', reason: 'other', quote: cardQuote, slot: picked } };
+  const fit = fitSlot(picked, { busy, allowed, fromMs, endsAtMs: Date.parse(mandate.endsAt) });
+  if (fit !== 'ok') return { kind: 'card', card: { kind: 'time_proposal', reason: fit, quote: cardQuote, slot: picked } };
+  if (!autoScheduling(matter, deps)) return { kind: 'card', card: { kind: 'time_proposal', reason: 'ask_before_booking', quote: cardQuote, slot: picked } };
+  if (message.auth?.verdict !== 'trusted') return { kind: 'card', card: { kind: 'time_proposal', reason: 'unverified_sender', quote: cardQuote, slot: picked } };
+  return { kind: 'book', slot: picked };
+}
+
+/** The plan's days in its zone, today to the end date (for "next Friday": the one reading inside them). */
+function planDays(mandate: NonNullable<MatterDoc['mandate']>, now: Date): { from: string; to: string } {
+  const zone = mandate.timeZone;
+  return { from: toLocalDateTime(now, zone).date, to: toLocalDateTime(new Date(Date.parse(mandate.endsAt)), zone).date };
+}
+
+/**
+ * ONE day and ONE clock time in the contact's words (the time words, then the whole sentence), as
+ * a slot of the meeting's length; null when no text says exactly one of each.
+ */
+function proposedTime(texts: readonly (string | null)[], at: { emailAt: string; zone: string; durationMinutes: number; within: { from: string; to: string } }): Slot | null {
+  for (const words of texts) {
+    if (!words || readMeetingTimes(words).length !== 1) continue;
+    const slot = resolvePick({ words, choice: null, offered: [], ...at });
+    if (slot) return slot;
+  }
+  return null;
 }
 
 export type BookResult = 'booked' | 'already' | 'not_active' | 'no_calendar' | 'failed' | Exclude<SlotFit, 'ok'>;
@@ -792,11 +830,15 @@ async function prepareReply(input: {
   return { card, cardId: deps.store.newDocId(), auto };
 }
 
-/** The outbound email of an approved reply_draft card: exactly its draft, with a new Message-ID. */
+/**
+ * The outbound email of an approved reply_draft card: exactly its draft, with a new Message-ID.
+ * Its From is the one the matter sends from (the owner's mailbox when connected), so the stored
+ * email says where it really came from (client test of December 2).
+ */
 function cardEmail(uid: string, matterId: string, card: MatterApproval, matter: MatterDoc, deps: MatterDeps): OutboundEmail {
   const language = matter.mandate!.language;
   return {
-    from: `"${senderName(matter.ownerName, language)}" <${fromAddress(deps.domain, deps.fromLocalPart)}>`,
+    from: fromHeader(matter, senderName(matter.ownerName, language), deps.domain, deps.fromLocalPart),
     to: card.draft!.to,
     cc: card.draft!.cc,
     replyTo: replyAddressFor(matter.replyToken, deps.domain),

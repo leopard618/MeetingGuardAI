@@ -6,7 +6,8 @@
  * Flags (EN and ES, accents folded, whole words):
  * - money:    prices, payments, invoices, discounts, refunds, currencies and amounts;
  * - contract: contracts, agreements, signatures, terms and clauses;
- * - link:     any URL, "www." or bare host name (the assistant never sends links);
+ * - link:     any URL, "www." or bare host name (the model's words never carry links; the only
+ *             link is the website in the footer, added by code: text.ts disclosureFooter);
  * - address:  an email address that is not a contact of the mandate or the owner;
  * - length:   longer than MATTER_LIMITS.replyChars;
  * - promise:  (A4) a promise or commitment made for the owner ("I promise", "we will deliver",

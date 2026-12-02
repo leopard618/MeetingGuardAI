@@ -27,6 +27,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { env } from '../config/env';
 import { THEME_MODES, useTheme, type AppColors, type ThemeMode } from '../contexts/ThemeContext';
 import type { MainStackParamList, RouteName } from '../core/contracts';
 import { useT } from '../i18n';
@@ -66,6 +67,8 @@ export const SIDEBAR_ITEMS: readonly SidebarItem[] = [
 const SUMMARY_ROUTES: readonly RouteName[] = ['SummaryInbox', 'SummaryConnect'];
 /** The summaries entry is listed right after this item. */
 const SUMMARIES_AFTER: keyof MainStackParamList = 'Tasks';
+/** The AI Assistant's requests follow this item (only when the assistant is on in this build). */
+const ASSISTANT_AFTER: keyof MainStackParamList = 'AIChat';
 
 const THEME_ICONS: Readonly<Record<ThemeMode, IconName>> = {
   system: 'phone',
@@ -267,6 +270,8 @@ function SidebarContent({ colors, onClose, currentRouteName }: SidebarContentPro
         <View accessibilityRole="menu">
           {SIDEBAR_ITEMS.map((item) => {
             const row = renderItem(item.route, item.route, item.icon, t(`shell:sidebar.items.${item.route}`), currentRouteName === item.route);
+            // the AI Assistant's requests (route Matters) follow the AI chat when the assistant is on
+            if (item.route === ASSISTANT_AFTER && env.mattersEnabled) return [row, renderItem('Matters', 'Matters', 'briefcase', t('matters:simple.menu'), currentRouteName === 'Matters')];
             if (item.route !== SUMMARIES_AFTER || !summaries.available) return row;
             const summariesActive = currentRouteName !== null && SUMMARY_ROUTES.includes(currentRouteName);
             return [row, renderItem('Summaries', summariesRoute, 'inbox', t('summaries:row.title'), summariesActive, waiting)];

@@ -165,7 +165,7 @@ describe('matterMove: move the booked meeting', () => {
     const card = cards(ctx).find((c) => c.id === moved.id)!;
     expect(card).toMatchObject({ kind: 'reply_draft', status: 'pending', reason: 'meeting_moved', slot: moved.slot });
     expect(card.draft!.to).toEqual(['carlos@example.com']);
-    expect(card.draft!.text).toContain('A change from Ana Lopez: the meeting is now Fri, Nov 13, 4:00 PM to 4:30 PM (Europe/Madrid time), instead of Fri, Nov 13, 9:00 AM to 9:30 AM. Does the new time work for you?');
+    expect(card.draft!.text).toContain('A change from Ana Lopez: the meeting is now Fri, Nov 13, 4:00 PM to 4:30 PM (Madrid time), instead of Fri, Nov 13, 9:00 AM to 9:30 AM. Does the new time work for you?');
     // nothing went out yet
     expect(ctx.sender.sent).toHaveLength(2);
     await expect(send(ctx, card.id, card.draftHash)).resolves.toMatchObject({ outcome: 'sent' });

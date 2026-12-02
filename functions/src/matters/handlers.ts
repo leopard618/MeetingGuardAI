@@ -76,6 +76,7 @@ import {
   type SenderRole,
 } from './model';
 import { nextActionAt } from './schedule';
+import { proposedSlots } from './scheduling';
 import { checkSend } from './sendCheck';
 import { MatterUnreadableError, type InboundMarker, type MatterStore } from './store';
 import { ownerDisplayName, readBack, senderName } from './text';
@@ -581,7 +582,8 @@ async function confirmMatter(callerIn: MatterCaller | null, data: unknown, deps:
       if (Date.parse(doc.mandate.endsAt) <= now.getTime()) return { result: { kind: 'ended' } };
     }
     const claim = { firstSendState: 'sending' as const, firstSendClaimedAt: nowIso, firstSendUnknownCause: null, updatedAt: nowIso };
-    const activation = retry ? {} : { status: 'active' as const, confirmedHash: hash, confirmedAt: nowIso };
+    // the exact time the plan proposes ("today at 6 pm") counts as offered: a plain yes books it
+    const activation = retry ? {} : { status: 'active' as const, confirmedHash: hash, confirmedAt: nowIso, offeredSlots: proposedSlots(doc.mandate?.meeting ?? null) };
     const next: MatterDoc = { ...doc, ...activation, ...claim };
     const email = composeFirstEmail({ matter: next, matterId, uid: caller.uid, domain: deps.domain, fromLocalPart: deps.fromLocalPart, ...(deps.random ? { random: deps.random } : {}) });
     // the send check runs before anything is claimed: a refused send changes nothing

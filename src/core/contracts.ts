@@ -1542,7 +1542,7 @@ export type MainStackParamList = {
   SummaryCommitments: { summaryId: string };
   /** Settings > AI executive assistant: hand over a matter (prototype, section 36; only with EXPO_PUBLIC_MATTERS_ENABLED). */
   /** A5: a briefing notification opens one matter (brief: start its briefing). */
-  Matters: { matterId?: string; brief?: boolean } | undefined;
+  Matters: { matterId?: string; brief?: boolean; request?: string; otherTime?: string } | undefined;
   /**
    * 1.7.1: the live "Good morning" summary the daily briefing opens (notification tap, Android
    * full-screen). `assistant`: how many things wait in the executive assistant (its row shows).

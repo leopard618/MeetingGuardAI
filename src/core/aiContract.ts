@@ -2562,7 +2562,8 @@ export type MatterChangeRequest = z.infer<typeof matterChangeRequestSchema>;
  * message (the app calls matterMessage with the words).
  */
 // A5: briefing ("brief me on my 3 pm"); only the streamed answer (matterStream) uses it
-export const MATTER_ASK_INTENTS = ['status', 'pause', 'resume', 'cancel', 'change', 'new_matter', 'unclear', 'move_meeting', 'message', 'briefing'] as const;
+/** other (client feedback, one assistant): not about the matters at all; the app hands the words to the general assistant. */
+export const MATTER_ASK_INTENTS = ['status', 'pause', 'resume', 'cancel', 'change', 'new_matter', 'unclear', 'move_meeting', 'message', 'briefing', 'other'] as const;
 export type MatterAskIntent = (typeof MATTER_ASK_INTENTS)[number];
 
 export const matterAskRequestSchema = z

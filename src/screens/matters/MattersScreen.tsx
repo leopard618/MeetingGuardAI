@@ -1,47 +1,38 @@
 /**
- * AI executive assistant, prototype (route "Matters", from Settings; A1 to A3 of the November 10
- * plan, docs/v1/ARCHITECTURE.md section 36). Shown only when EXPO_PUBLIC_MATTERS_ENABLED; the full
- * screens and settings come in A5.
+ * The AI Assistant (route "Matters"; docs/v1/ARCHITECTURE.md section 36), in the simple design of
+ * the client feedback of December 1, 2026: say what you want in one sentence, check a short
+ * summary, tap Send, then only see results. Shown only when EXPO_PUBLIC_MATTERS_ENABLED.
  *
- * A3, voice: the matter can be dictated (source 'voice'); the questions or the read-back are then
- * said aloud, and a spoken "yes" confirms exactly like the button (assistant/voiceModel.ts
- * voiceCommand: whole short answers only, anything else is never a yes). Under the open matters,
- * AskPanel.tsx answers questions and confirms actions by voice or text.
- *
- * open:    A2: under the new-matter box, the open matters (active and paused); a tap opens the
- *          matter page (MatterPage.tsx: the cards waiting for the owner and the proposed tasks)
- * compose: the user's words -> matterDraft
- * draft:   the questions (answer -> matterRevise), or the read-back of the mandate and the first
- *          email exactly as it will be sent; "Confirm and send" sends the draft's hash
- *          (matterConfirm), "Change the draft" -> matterRevise, "Cancel this matter" -> matterCancel
- * done:    sent / sending (another call is sending it: "check again" = the same confirm, which never
- *          sends twice) / not sent (refused: retry = the same confirm) / unknown (no clear answer:
- *          it may have gone out, so no retry; the copy sentence only with a copy and not after a
- *          406) / cancelled; until cancelled, the matter can still be cancelled from here
- * A4 part 2, the owner's Microsoft mailbox: under the usage meter, "Connect your mailbox" (the
- * server's Microsoft sign-in in the system browser; the status is asked again when it comes back)
- * or the connected address with "Disconnect" (asks first). A draft shows "Send from my mailbox"
- * while one is connected; switching it redrafts the read-back and the first email (new hash).
- * "Watch this thread": the emails the owner forwarded from that mailbox wait under the mailbox
- * section; tapping one drafts the answer (the usual draft, with their email shown above it);
- * tapped again ("Draft ready") it opens that same draft; the close button removes one (asks
- * first). Nothing is sent until the owner confirms.
- * A5: before first use, the consent (what is sent to OpenAI through our server); "Today", the
- * morning digest (written by code on the server) with "Read aloud"; "Assistant settings" (a page:
- * AssistantSettings.tsx, where the mailbox now lives); the digest also feeds the daily briefing
- * notification's line and the briefings before booked meetings (assistantNotifications.ts); a
- * briefing notification opens its matter here (route params matterId and brief).
- * Design (A5): a header card with what is running and what needs the owner (and the settings
- * button), "Today" as tappable rows grouped by section with counts, "Hand over a new matter" in its
- * own card, and the consent as three short points with icons.
+ * main:    ONE box, "What should I do?", with the microphone and example buttons. Without open
+ *          requests the words are drafted (matterDraft); with some, they go to the assistant
+ *          first (AskPanel.tsx under the box): a question ("Did Carlos reply?") is answered there,
+ *          an instruction asks before it is done, a new request goes on to its draft at once.
+ *          Below it three lists only: Needs you (only when something
+ *          does), In progress, and Finished (folded). Each request is one plain line
+ *          (useAssistantOverview.ts); a bookable time is booked right on its line.
+ * draft:   the missing details one question at a time (answer -> matterRevise), with quick
+ *          answers for the end date; then "Check and send": To, Meeting, If they do not answer
+ *          (from the read-back, written by code on the server), the email folded, the fixed
+ *          rules in one line, ONE Send button (matterConfirm with the draft's hash), Edit
+ *          (-> matterRevise) and Cancel (-> matterCancel). Every detail stays one tap away.
+ * done:    "Sent to Vicente. I will let you know when they answer."; sending / not sent / unknown /
+ *          cancelled as before (a repeated confirm never sends twice).
+ * A3, voice: the request can be dictated (source 'voice'); the questions or the read-back are
+ * then said aloud, and a spoken "yes" confirms exactly like the button (assistant/voiceModel.ts).
+ * A4 part 2 and A5: the usage, the Microsoft mailbox, "Forward an email" (watch a thread) and the
+ * daily summary live in the assistant settings (the gear in the box; AssistantSettings.tsx). A draft
+ * still shows "Send from my mailbox" while one is connected. Before first use, the consent. A
+ * briefing notification opens its request (route params matterId and brief).
+ * The header's back arrow closes a request or a draft first (then leaves the screen).
  * Every string lives in the "matters" namespace (EN + ES). Nothing typed is logged.
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useCallback, useEffect, useState, type ComponentProps, type ReactElement } from 'react';
-import { Alert, StyleSheet, View } from 'react-native';
-import { ActivityIndicator, IconButton, Switch, Text, TextInput } from 'react-native-paper';
+import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Chip, IconButton, Switch, Text, TextInput } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
 
+import { HeaderIconButton } from '../../components/CustomHeader';
 import { Badge, Banner, Card, ListGroup, ListRow, MGButton } from '../../components/ui';
 import {
   MATTER_CONSENT_VERSION,
@@ -59,7 +50,8 @@ import { toAppError } from '../../core/errors';
 import { getDeviceTimeZone } from '../../core/time';
 import { toBaseLanguage } from '../../core/types';
 import { useLanguage, useT } from '../../i18n';
-import { matterService, rememberDigest, scheduleBriefings, type MatterOpenItem } from '../../services/matters';
+import { matterService, rememberDigest, scheduleBriefings } from '../../services/matters';
+import { listFinishedMatters, type MatterRecord } from '../../services/matters/matterRecords';
 import { radii, spacing, useAppTheme } from '../../theme';
 import { voiceCommand } from '../assistant/voiceModel';
 import { ScreenBody, Section } from '../shared/Section';
@@ -67,16 +59,18 @@ import { AskPanel } from './AskPanel';
 import { AssistantSettings } from './AssistantSettings';
 import { MatterPage } from './MatterPage';
 import { matterErrorKey, onConsentRequired } from './matterErrors';
+import { asksAboutRequests, asksEndDate, firstName, matterLine, summarizePlan, type MatterLine } from './matterStatus';
 import { typedPart } from './matterVoice';
+import { RequestLine } from './RequestLine';
+import { useAssistantOverview } from './useAssistantOverview';
 import { useMatterVoice } from './useMatterVoice';
 
 export { matterErrorKey };
 
-
-type Busy = 'prepare' | 'answer' | 'confirm' | 'cancel' | 'mailbox' | 'watch' | 'consent' | null;
+type Busy = 'prepare' | 'answer' | 'confirm' | 'cancel' | 'mailbox' | 'watch' | 'consent' | 'book' | null;
 type IconName = ComponentProps<typeof MaterialCommunityIcons>['name'];
 
-/** "Today": the order of its parts and their icons. */
+/** The daily summary: the order of its parts and their icons. */
 const DIGEST_PARTS: readonly { key: 'needsYou' | 'moved' | 'followUps' | 'meetings'; icon: IconName }[] = [
   { key: 'needsYou', icon: 'alert-circle-outline' },
   { key: 'moved', icon: 'swap-horizontal' },
@@ -90,6 +84,17 @@ const CONSENT_POINTS: readonly { key: 'p1' | 'p2' | 'p3'; icon: IconName }[] = [
   { key: 'p2', icon: 'shield-lock-outline' },
   { key: 'p3', icon: 'delete-clock-outline' },
 ];
+
+/** The example buttons under the box: they start the sentence. */
+const EXAMPLES: readonly { key: 'meeting' | 'document' | 'followUp'; icon: IconName }[] = [
+  { key: 'meeting', icon: 'calendar-clock' },
+  { key: 'document', icon: 'file-document-outline' },
+  { key: 'followUp', icon: 'email-sync-outline' },
+];
+
+/** Quick answers to the end-date question. */
+const END_DATE_ANSWERS = ['friday', 'week', 'twoWeeks'] as const;
+
 type Done = { kind: 'sent' } | { kind: 'sending' } | { kind: 'not_sent' } | { kind: 'unknown'; inactiveRecipient: boolean } | { kind: 'cancelled' };
 
 function doneFor(result: MatterConfirmResponse): Done {
@@ -102,13 +107,26 @@ function doneFor(result: MatterConfirmResponse): Done {
   return kinds[result.outcome];
 }
 
+type BeforeRemove = { preventDefault(): void; data: { action: unknown } };
+
 /** A5: React Navigation passes the route; a briefing notification sets matterId (and brief). */
 export interface MattersScreenProps {
-  route?: { params?: { matterId?: string; brief?: boolean } | undefined };
-  navigation?: { goBack(): void; setParams?(params: Record<string, unknown>): void } & SettingsNavigation;
+  route?: { params?: { matterId?: string; brief?: boolean; request?: string; otherTime?: string } | undefined };
+  navigation?: {
+    goBack(): void;
+    setParams?(params: Record<string, unknown>): void;
+    setOptions?(options: Record<string, unknown>): void;
+    navigate?(name: string, params?: Record<string, unknown>): void;
+  } & SettingsNavigation;
 }
 
 type SettingsNavigation = NonNullable<ComponentProps<typeof AssistantSettings>['navigation']>;
+
+/** The back arrow and the hardware back (not a jump elsewhere from the menu). */
+function isBack(action: unknown): boolean {
+  const type = typeof action === 'object' && action !== null ? (action as { type?: unknown }).type : null;
+  return type === 'GO_BACK' || type === 'POP';
+}
 
 export function MattersScreen({ route, navigation }: MattersScreenProps = {}): ReactElement {
   const t = useT();
@@ -119,33 +137,49 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   const [draft, setDraft] = useState<MatterDraftResponse | null>(null);
   const [done, setDone] = useState<Done | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  const [openMatters, setOpenMatters] = useState<MatterOpenItem[] | null>(null);
   const [openMatterId, setOpenMatterId] = useState<string | null>(null);
   /** A4: the usage meter; null while unknown (it is a convenience: a failed read shows nothing). */
   const [usage, setUsage] = useState<MatterUsageResponse | null>(null);
   /** A4 part 2: the Microsoft mailbox; null while unknown (hidden then, like the meter). */
   const [mailbox, setMailbox] = useState<MatterMailboxResponse | null>(null);
-  /** "Watch this thread": the forwarded emails waiting; null while unknown (hidden then). */
+  /** "Forward an email" (watch a thread): the forwarded emails waiting; null while unknown. */
   const [watch, setWatch] = useState<MatterWatchResponse | null>(null);
-  /** A5: the settings and consent (null while unknown), the morning digest, the settings page. */
+  /** A5: the settings and consent (null while unknown), the daily summary, the settings page. */
   const [settings, setSettings] = useState<MatterSettingsResponse | null>(null);
   const [digest, setDigest] = useState<MatterDigestResponse | null>(null);
   const [view, setView] = useState<'main' | 'settings'>('main');
+  /** The finished requests (done or cancelled), from the owner's records; folded. */
+  const [finished, setFinished] = useState<MatterRecord[]>([]);
+  const [finishedOpen, setFinishedOpen] = useState(false);
   /** The first load finished (until then nothing is shown: the consent may still be needed). */
   const [loaded, setLoaded] = useState(false);
   /** A model call answered consent_required (also when the settings could not be read). */
   const [needConsent, setNeedConsent] = useState(false);
   const [autoBrief, setAutoBrief] = useState(false);
-  /** A3: the matter was dictated, so the assistant answers aloud. */
+  /** A3: the request was dictated, so the assistant answers aloud. */
   const [spoken, setSpoken] = useState(false);
+  /** A question typed in the one box, answered by the panel under it. */
+  const [incoming, setIncoming] = useState<{ id: number; text: string } | null>(null);
+  /** Check and send: the email, every detail and the change box, folded. */
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const [pageMenu, setPageMenu] = useState(false);
+  const [booking, setBooking] = useState<string | null>(null);
+  /** "Other time" on a proposed time: the request opens ready to ask for another time. */
+  const [otherTime, setOtherTime] = useState<string | null>(null);
   const base = toBaseLanguage(language); // M12: the executive assistant stays en/es
   const muted = { color: colors.onSurfaceVariant };
+  const enabled = matterService.isEnabled();
+  const overview = useAssistantOverview({ enabled, autoLoad: false });
+  const openMatters = overview.open;
+  const reloadOverview = overview.reload;
 
-  // every state update comes after the await (react-hooks/set-state-in-effect); the list is a
+  // every state update comes after the await (react-hooks/set-state-in-effect); the lists are a
   // convenience, so a failed read (or the assistant off) simply shows none
   const loadOpen = useCallback(async (): Promise<void> => {
-    const [list, meter, box, watching, prefs, today] = await Promise.all([
-      matterService.listOpen().catch((): MatterOpenItem[] => []),
+    const [, meter, box, watching, prefs, today, ended] = await Promise.all([
+      reloadOverview(),
       Promise.resolve()
         .then(() => matterService.usage())
         .catch(() => null),
@@ -161,19 +195,20 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       Promise.resolve()
         .then(() => matterService.digest(base, getDeviceTimeZone()))
         .catch(() => null),
+      listFinishedMatters().catch((): MatterRecord[] => []),
     ]);
-    setOpenMatters(list);
     setUsage(meter);
     setMailbox(box);
     setWatch(watching);
     setSettings(prefs);
     setDigest(today);
+    setFinished(ended);
     setLoaded(true);
     if (today) {
       void rememberDigest(today);
       void scheduleBriefings(today, { title: (title) => t('matters:brief.notificationTitle', { title }), body: t('matters:brief.notificationBody') });
     }
-  }, [base, t]);
+  }, [base, t, reloadOverview]);
 
   useEffect(() => {
     const start = (): void => {
@@ -184,18 +219,20 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
 
   useEffect(() => onConsentRequired(() => setNeedConsent(true)), []);
 
-  // A5: a briefing notification opens its matter and starts the briefing
+  // A5: a briefing notification (or the home card) opens its request
   const routeMatterId = route?.params?.matterId;
   const routeBrief = route?.params?.brief === true;
+  const routeOtherTime = route?.params?.otherTime ?? null;
   useEffect(() => {
     if (!routeMatterId) return;
     const open = (): void => {
       setOpenMatterId(routeMatterId);
       setAutoBrief(routeBrief);
-      navigation?.setParams?.({ matterId: undefined, brief: undefined });
+      setOtherTime(routeOtherTime);
+      navigation?.setParams?.({ matterId: undefined, brief: undefined, otherTime: undefined });
     };
     open();
-  }, [routeMatterId, routeBrief, navigation]);
+  }, [routeMatterId, routeBrief, routeOtherTime, navigation]);
 
   const agree = (): Promise<void> =>
     run('consent', async () => {
@@ -220,7 +257,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   // the draft said aloud: its questions, or the read-back and how to confirm it
   const sayDraft = (next: MatterDraftResponse, aloud: boolean): void => {
     if (!aloud) return;
-    voice.speak(next.draftHash ? `${next.readBack} ${t('matters:voice.sayYesSend')}` : next.questions.join(' '));
+    voice.speak(next.draftHash ? `${next.readBack} ${t('matters:voice.sayYesSend')}` : (next.questions[0] ?? ''));
   };
 
   const prepare = (text: string = request, source: 'text' | 'voice' = spoken ? 'voice' : 'text'): Promise<void> =>
@@ -228,8 +265,29 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       const next = await matterService.draft({ text, source, language: base, timeZone: getDeviceTimeZone() });
       setDraft(next);
       setAnswer('');
+      setEmailOpen(false);
+      setDetailsOpen(false);
+      setEditOpen(false);
       sayDraft(next, source === 'voice');
     });
+
+  /**
+   * The one box ("What should I do?"): a new request, drafted at once. Only a question ("Did
+   * Carlos reply?") or an instruction about a running request ("Pause...", "Move the deadline...",
+   * "Tell Carlos...") goes to the assistant first (matterAsk, answered under the box); a proposed
+   * change there also offers "No, it is a new request" (client test of December 2).
+   */
+  const go = (text: string = request, source: 'text' | 'voice' = spoken ? 'voice' : 'text'): void => {
+    const words = text.trim();
+    if (!words) return;
+    const contacts = (openMatters ?? []).flatMap((item) => item.contacts ?? []);
+    if ((openMatters ?? []).length > 0 && asksAboutRequests(words, contacts)) {
+      setIncoming((before) => ({ id: (before?.id ?? 0) + 1, text: words }));
+      setRequest('');
+      return;
+    }
+    void prepare(words, source);
+  };
 
   const sendAnswer = (text: string = answer): Promise<void> =>
     run('answer', async () => {
@@ -237,6 +295,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       const next = await matterService.revise(draft.matterId, text);
       setDraft(next);
       setAnswer('');
+      setEditOpen(false);
       sayDraft(next, spoken);
     });
 
@@ -248,12 +307,13 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       if (result.draft) setDraft(result.draft);
     });
 
-  // "Watch this thread": the draft that answers a forwarded email (one model call, nothing sent)
+  // "Forward an email": the draft that answers a forwarded email (one model call, nothing sent)
   const openWatch = (item: MatterWatchItem): Promise<void> =>
     run('watch', async () => {
       const result = await matterService.watchDraft(item.watchId, base, getDeviceTimeZone());
       setWatch({ available: result.available, address: result.address, items: result.items });
       if (result.draft) {
+        setView('main');
         setDraft(result.draft);
         setAnswer('');
       }
@@ -283,14 +343,14 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     });
 
   /**
-   * A finished dictation: the matter, an answer to its questions, or a yes to the read-back. `text`
-   * is what was typed plus what was said; a yes or no is read from what was said only.
+   * A finished dictation: the request, an answer to its questions, or a yes to the read-back.
+   * `text` is what was typed plus what was said; a yes or no is read from what was said only.
    */
   const heard = (text: string, autoSend: boolean, spokenWords: string = text): void => {
     setSpoken(true);
     if (!draft) {
       setRequest(text);
-      if (autoSend) void prepare(text, 'voice');
+      if (autoSend) go(text, 'voice');
       return;
     }
     const command = draft.draftHash ? voiceCommand(spokenWords, base) : null;
@@ -317,6 +377,20 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     onProblem: (problem) => Toast.show({ type: 'info', text1: t(`ai:voice.${problem}`) }),
   });
 
+  // one assistant: a new request said in the floating bubble's chat arrives here to be drafted
+  const routeRequest = route?.params?.request?.trim() ?? '';
+  useEffect(() => {
+    if (!routeRequest) return;
+    const start = (): void => {
+      navigation?.setParams?.({ request: undefined });
+      setRequest(routeRequest);
+      void prepare(routeRequest, 'text');
+    };
+    start();
+    // prepare is a new function each render; the words are what matters, once
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeRequest, navigation]);
+
   const cancel = (): Promise<void> =>
     run('cancel', async () => {
       if (!draft) return;
@@ -324,34 +398,66 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       setDone({ kind: 'cancelled' });
     });
 
-  const startOver = (): void => {
+  const startOver = useCallback((): void => {
     voice.stopSpeaking();
     setDraft(null);
     setDone(null);
     setRequest('');
     setAnswer('');
     setSpoken(false);
+    setEditOpen(false);
     void loadOpen();
-  };
+    // voice is a new object each render; stopping it is all this needs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadOpen]);
 
-  const micButton = (
-    <MGButton variant="tonal" icon={voice.listening ? 'stop' : 'microphone'} style={styles.action} onPress={voice.toggleMic} disabled={busy !== null} testID="matters-mic">
-      {t(voice.listening ? 'matters:voice.stopListening' : 'matters:voice.speak')}
-    </MGButton>
-  );
-  const stopButton = voice.speaking ? (
-    <MGButton variant="tonal" icon="volume-off" style={styles.action} onPress={voice.stopSpeaking} testID="matters-stop-speaking">
-      {t('matters:voice.stop')}
-    </MGButton>
-  ) : null;
-
-  const closeMatter = (): void => {
+  const closeMatter = useCallback((): void => {
     setOpenMatterId(null);
+    setOtherTime(null);
     setAutoBrief(false);
+    setPageMenu(false);
     void loadOpen();
+  }, [loadOpen]);
+
+  const openOtherTime = (line: MatterLine): void => {
+    setOtherTime(line.book?.id ?? null);
+    setOpenMatterId(line.matterId);
   };
 
-  if (!matterService.isEnabled()) {
+  const book = (line: MatterLine): Promise<void> =>
+    run('book', async () => {
+      if (!line.book) return;
+      setBooking(line.matterId);
+      try {
+        await matterService.decide({ matterId: line.matterId, target: 'approval', id: line.book.id, action: 'approve' });
+        Toast.show({ type: 'success', text1: t('matters:simple.booked') });
+        await loadOpen();
+      } finally {
+        setBooking(null);
+      }
+    });
+
+  // the header: the three dots on a request (the settings gear sits in the box on the main screen)
+  const inner = openMatterId !== null || draft !== null || done !== null;
+  const showMore = view === 'main' && openMatterId !== null;
+  useEffect(() => {
+    navigation?.setOptions?.({
+      headerRight: showMore ? () => <HeaderIconButton icon="more" label={t('matters:simple.page.menu')} onPress={() => setPageMenu(true)} testID="matters-page-menu-open" /> : undefined,
+    });
+  }, [navigation, showMore, t]);
+
+  // the back arrow closes a request or a draft first
+  useEffect(() => {
+    if (!navigation?.addListener || view !== 'main' || !inner) return undefined;
+    return navigation.addListener('beforeRemove', (event: BeforeRemove) => {
+      if (!isBack(event.data.action)) return;
+      event.preventDefault();
+      if (openMatterId) closeMatter();
+      else startOver();
+    });
+  }, [navigation, view, inner, openMatterId, closeMatter, startOver]);
+
+  if (!enabled) {
     return (
       <ScreenBody>
         <Banner tone="info" text={t('matters:errors.unavailable')} testID="matters-off" />
@@ -359,21 +465,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     );
   }
 
-  const cancelRow = (
-    <ListGroup>
-      <ListRow
-        icon="close-circle-outline"
-        title={t('matters:cancel')}
-        tone="destructive"
-        onPress={() => void cancel()}
-        disabled={busy !== null}
-        accessibilityRole="button"
-        testID="matters-cancel"
-      />
-    </ListGroup>
-  );
-
-  // nothing until the first load answered: the consent may be needed (and a matter from a
+  // nothing until the first load answered: the consent may be needed (and a request from a
   // notification must not start its briefing before it)
   if (!loaded) {
     return (
@@ -425,15 +517,37 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   if (openMatterId) {
     return (
       <ScreenBody>
-        <MatterPage key={openMatterId} matterId={openMatterId} onBack={closeMatter} autoBrief={autoBrief} />
+        <MatterPage
+          key={openMatterId}
+          matterId={openMatterId}
+          onBack={closeMatter}
+          autoBrief={autoBrief}
+          menuOpen={pageMenu}
+          onMenuClose={() => setPageMenu(false)}
+          onOpenMeeting={navigation?.navigate ? (meetingId) => navigation.navigate?.('MeetingDetails', { meetingId }) : undefined}
+          otherTimeCard={otherTime}
+        />
       </ScreenBody>
     );
   }
 
+  const plan = draft ? summarizePlan(draft.readBack) : null;
+  const toName = plan?.to[0] ? firstName(plan.to[0].name) : (draft?.firstEmail?.to[0] ?? null);
+
   if (done) {
     return (
       <ScreenBody>
-        {done.kind === 'sent' ? <Banner tone="info" icon="check-circle-outline" text={t('matters:result.sent')} testID="matters-sent" /> : null}
+        {done.kind === 'sent' ? (
+          <View style={[styles.sentBox, { backgroundColor: colors.successContainer }]} testID="matters-sent">
+            <MaterialCommunityIcons name="check-circle" size={40} color={colors.onSuccessContainer} />
+            <Text variant="headlineSmall" style={{ color: colors.onSuccessContainer }} accessibilityRole="header">
+              {toName ? t('matters:simple.sent.title', { name: toName }) : t('matters:simple.sent.titleNoName')}
+            </Text>
+            <Text variant="bodyLarge" style={{ color: colors.onSuccessContainer }}>
+              {t('matters:simple.sent.text')}
+            </Text>
+          </View>
+        ) : null}
         {done.kind === 'cancelled' ? <Banner tone="info" text={t('matters:result.cancelled')} testID="matters-cancelled" /> : null}
         {done.kind === 'not_sent' ? (
           <>
@@ -460,86 +574,44 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             testID="matters-unknown"
           />
         ) : null}
-        <MGButton variant="tonal" style={styles.action} onPress={startOver} disabled={busy !== null} testID="matters-new">
-          {t('matters:newMatter')}
+        <MGButton style={styles.action} onPress={startOver} disabled={busy !== null} testID="matters-new">
+          {t(done.kind === 'sent' ? 'matters:simple.sent.done' : 'matters:newMatter')}
         </MGButton>
-        {done.kind !== 'cancelled' ? cancelRow : null}
+        {done.kind === 'sent' && draft ? (
+          <MGButton
+            variant="tonal"
+            onPress={() => {
+              const id = draft.matterId;
+              setDraft(null);
+              setDone(null);
+              setOpenMatterId(id);
+            }}
+            disabled={busy !== null}
+            testID="matters-done-open"
+          >
+            {t('matters:simple.sent.open')}
+          </MGButton>
+        ) : null}
+        {done.kind !== 'cancelled' && done.kind !== 'sent' ? (
+          <MGButton variant="ghost" style={styles.action} onPress={() => void cancel()} disabled={busy !== null} testID="matters-cancel">
+            {t('matters:cancel')}
+          </MGButton>
+        ) : null}
       </ScreenBody>
     );
   }
 
   if (view === 'settings' && settings) {
-    // the settings page has its own screen body (Save fixed at the bottom)
-    return (
-      <AssistantSettings
-        settings={settings}
-        mailbox={mailbox}
-        usage={usage}
-        language={base}
-        onBack={() => {
-          setView('main');
-          void loadOpen();
-        }}
-        onSaved={setSettings}
-        onMailbox={setMailbox}
-        navigation={navigation}
-      />
-    );
-  }
-
-  if (!draft) {
-    const running = (openMatters ?? []).filter((item) => item.status === 'active' || item.status === 'paused').length;
-    const needYou = digest ? digest.needsYou : (openMatters ?? []).reduce((sum, item) => sum + (item.pendingApprovals ?? 0), 0);
+    // the settings page has its own screen body (Save fixed at the bottom); the daily summary and
+    // the forwarding address live here now
     const digestEmpty = digest !== null && digest.needsYou === 0 && Object.values(digest.sections).every((items) => items.length === 0);
-    return (
-      <ScreenBody>
-        <Card accent="primary" style={styles.hero} testID="matters-header">
-          <View style={styles.heroRow}>
-            <View style={[styles.pointIcon, { backgroundColor: colors.primary }]}>
-              <MaterialCommunityIcons name="robot-outline" size={24} color={colors.onPrimary} />
-            </View>
-            <View style={styles.grow}>
-              <Text variant="titleLarge" accessibilityRole="header">
-                {t('matters:home.title')}
-              </Text>
-              <Text variant="bodyMedium" style={muted} testID="matters-header-status">
-                {running > 0 ? t('matters:home.running', { count: running }) : t('matters:home.none')}
-              </Text>
-            </View>
-            {settings ? (
-              <IconButton icon="cog-outline" mode="contained-tonal" onPress={() => setView('settings')} accessibilityLabel={t('matters:home.settings')} testID="matters-settings-open" />
-            ) : null}
-          </View>
-          {needYou > 0 ? (
-            <View style={styles.heroBadges}>
-              <Badge tone="warning" label={t('matters:home.needYou', { count: needYou })} testID="matters-header-need" />
-            </View>
-          ) : null}
-          {usage ? (
-            <View testID="matters-usage" style={styles.heroUsage}>
-              {usage.today.capReached ? <Banner tone="warning" text={t('matters:usage.capReached')} testID="matters-usage-cap" /> : null}
-              <Text variant="bodySmall" style={muted}>
-                {t('matters:usage.month', {
-                  matters: usage.matters.used,
-                  mattersLimit: usage.matters.limit,
-                  emails: usage.emails.used,
-                  emailsLimit: usage.emails.limit,
-                })}
-              </Text>
-            </View>
-          ) : null}
-        </Card>
-
+    const extras = (
+      <>
         {digest ? (
-          <Section testID="matters-digest">
-            <View style={styles.sectionHead}>
-              <Text variant="titleMedium" accessibilityRole="header" style={styles.grow}>
-                {t('matters:digest.title')}
-              </Text>
-              <MGButton variant="tonal" size="sm" icon="volume-high" onPress={() => voice.speak(digest.spoken)} testID="matters-digest-read">
-                {t('matters:digest.read')}
-              </MGButton>
-            </View>
+          <Section title={t('matters:simple.settings.today')} testID="matters-digest">
+            <MGButton variant="tonal" size="sm" icon="volume-high" style={styles.alignStart} onPress={() => voice.speak(digest.spoken)} testID="matters-digest-read">
+              {t('matters:digest.read')}
+            </MGButton>
             {DIGEST_PARTS.map(({ key, icon }) =>
               digest.sections[key].length > 0 ? (
                 <View key={key} style={styles.digestPart} testID={`matters-digest-${key}`}>
@@ -556,7 +628,16 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
                         key={`${item.matterId ?? 'all'}-${index}`}
                         title={item.title}
                         supporting={item.text}
-                        {...(item.matterId ? { trailing: 'chevron' as const, onPress: () => setOpenMatterId(item.matterId), accessibilityRole: 'button' as const } : {})}
+                        {...(item.matterId
+                          ? {
+                              trailing: 'chevron' as const,
+                              onPress: () => {
+                                setView('main');
+                                setOpenMatterId(item.matterId);
+                              },
+                              accessibilityRole: 'button' as const,
+                            }
+                          : {})}
                         testID={`matters-digest-${key}-${index}`}
                       />
                     ))}
@@ -574,57 +655,9 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             ) : null}
           </Section>
         ) : null}
-
-        <Section title={t('matters:home.newTitle')} testID="matters-new-section">
-          <Text variant="bodySmall" style={[styles.hint, muted]}>
-            {t('matters:home.newHint')}
-          </Text>
-          <TextInput
-            mode="outlined"
-            outlineStyle={{ borderRadius: radii.md }}
-            label={t('matters:request.label')}
-            placeholder={t('matters:request.placeholder')}
-            value={request}
-            onChangeText={setRequest}
-            multiline
-            numberOfLines={5}
-            maxLength={2000}
-            testID="matters-request"
-          />
-          <View style={styles.buttons}>
-            <MGButton icon="send-outline" style={styles.action} onPress={() => void prepare()} loading={busy === 'prepare'} disabled={busy !== null || request.trim().length === 0} testID="matters-prepare">
-              {t('matters:prepare')}
-            </MGButton>
-            {micButton}
-            {stopButton}
-          </View>
-        </Section>
-
-        {openMatters && openMatters.length > 0 ? (
-          <Section title={t('matters:open.title')} testID="matters-open-list">
-            <ListGroup>
-              {openMatters.map((item) => (
-                <ListRow
-                  key={item.matterId}
-                  icon={item.pendingApprovals ? 'alert-circle-outline' : item.status === 'paused' ? 'pause-circle-outline' : 'email-fast-outline'}
-                  title={item.title}
-                  supporting={
-                    item.pendingApprovals
-                      ? t('matters:open.waiting', { count: item.pendingApprovals })
-                      : t(`matters:open.status.${item.status}`)
-                  }
-                  trailing="chevron"
-                  onPress={() => setOpenMatterId(item.matterId)}
-                  accessibilityRole="button"
-                  testID={`matters-open-${item.matterId}`}
-                />
-              ))}
-            </ListGroup>
-          </Section>
-        ) : null}
         {watch && (watch.available || watch.items.length > 0) ? (
-          <Section title={t('matters:watch.title')} testID="matters-watch">
-            <Text variant="bodySmall" style={[styles.explainer, { color: colors.onSurfaceVariant }]} testID="matters-watch-how">
+          <Section title={t('matters:simple.settings.forwarding')} testID="matters-watch">
+            <Text variant="bodySmall" style={[styles.explainer, muted]} testID="matters-watch-how">
               {watch.available && watch.address ? t('matters:watch.how', { address: watch.address }) : t('matters:watch.notAvailable')}
             </Text>
             {watch.items.length > 0 ? (
@@ -658,29 +691,193 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             ) : null}
           </Section>
         ) : null}
-        {openMatters && openMatters.length > 0 ? (
-          <Section title={t('matters:ask.title')} testID="matters-ask-section">
-            <Text variant="bodySmall" style={[styles.hint, muted]}>
-              {t('matters:home.askHint')}
+      </>
+    );
+    return (
+      <AssistantSettings
+        settings={settings}
+        mailbox={mailbox}
+        usage={usage}
+        language={base}
+        onBack={() => {
+          setView('main');
+          void loadOpen();
+        }}
+        onSaved={setSettings}
+        onMailbox={setMailbox}
+        extras={extras}
+        navigation={navigation}
+      />
+    );
+  }
+
+  if (!draft) {
+    const lines = overview.lines;
+    const needs = lines.filter((line) => line.tone === 'need');
+    // client feedback: a completed request (its meeting booked) goes to Finished, still running
+    // or not; Finished also lists the ended ones (done or cancelled)
+    const progress = lines.filter((line) => line.tone !== 'need' && line.tone !== 'done');
+    const completed = lines.filter((line) => line.tone === 'done');
+    const replyName = firstName((openMatters ?? []).find((item) => item.contacts?.length)?.contacts?.[0]);
+    const finishedLines = finished.map((record) =>
+      matterLine({
+        item: { matterId: record.matterId, title: record.title, status: record.status === 'cancelled' ? 'cancelled' : 'done', pendingApprovals: 0, meeting: null, contacts: record.contacts.map((c) => c.name || c.email) },
+        record,
+        cards: [],
+        language: base,
+        t,
+      }),
+    );
+    const finishedAll = [...completed, ...finishedLines];
+    return (
+      <ScreenBody>
+        <Card accent="primary" style={styles.hero} testID="matters-box">
+          <View style={styles.heroRow}>
+            <Text variant="titleLarge" style={styles.grow} accessibilityRole="header">
+              {t('matters:simple.box.title')}
             </Text>
+            {settings ? (
+              <IconButton icon="cog-outline" mode="contained-tonal" size={20} onPress={() => setView('settings')} accessibilityLabel={t('matters:home.settings')} testID="matters-settings-open" />
+            ) : null}
+          </View>
+          {usage?.today.capReached ? <Banner tone="warning" text={t('matters:usage.capReached')} testID="matters-usage-cap" /> : null}
+          <TextInput
+            mode="outlined"
+            outlineStyle={{ borderRadius: radii.md }}
+            placeholder={t('matters:simple.box.placeholder')}
+            accessibilityLabel={t('matters:simple.box.title')}
+            value={request}
+            onChangeText={setRequest}
+            multiline
+            numberOfLines={3}
+            maxLength={2000}
+            testID="matters-request"
+          />
+          <View style={styles.goRow}>
+            <IconButton
+              icon={voice.listening ? 'stop' : 'microphone'}
+              mode="contained-tonal"
+              size={24}
+              onPress={voice.toggleMic}
+              disabled={busy !== null}
+              accessibilityLabel={t(voice.listening ? 'matters:simple.box.stop' : 'matters:simple.box.speak')}
+              testID="matters-mic"
+            />
+            <MGButton icon="send" style={styles.grow} onPress={() => go()} loading={busy === 'prepare'} disabled={busy !== null || request.trim().length === 0} testID="matters-prepare">
+              {t('matters:simple.box.go')}
+            </MGButton>
+            {voice.speaking ? (
+              <IconButton icon="volume-off" mode="contained-tonal" size={24} onPress={voice.stopSpeaking} accessibilityLabel={t('matters:voice.stop')} testID="matters-stop-speaking" />
+            ) : null}
+          </View>
+          <View style={styles.chips}>
+            {EXAMPLES.map(({ key, icon }) => (
+              <Chip key={key} icon={icon} mode="outlined" compact onPress={() => setRequest(t(`matters:simple.chips.${key}Text`))} testID={`matters-example-${key}`}>
+                {t(`matters:simple.chips.${key}`)}
+              </Chip>
+            ))}
+            {replyName ? (
+              <Chip icon="magnify" mode="outlined" compact onPress={() => go(t('matters:simple.chips.didReply', { name: replyName }), 'text')} testID="matters-example-did-reply">
+                {t('matters:simple.chips.didReply', { name: replyName })}
+              </Chip>
+            ) : null}
+          </View>
+          {openMatters && openMatters.length > 0 ? (
             <AskPanel
+              hideInput
+              autoNewMatter
+              offerNewRequest
+              incoming={incoming}
+              onOther={(text) => navigation?.navigate?.('AIChat', { prefill: text })}
               onChanged={() => void loadOpen()}
               onNewMatter={(text) => {
                 setRequest(text);
                 void prepare(text, 'text');
               }}
+              testID="matters-ask"
             />
-          </Section>
+          ) : null}
+        </Card>
+
+        {needs.length > 0 ? (
+          <View style={styles.list} testID="matters-needs-you">
+            <Text variant="labelLarge" style={[styles.listTitle, { color: colors.error }]}>
+              {`${t('matters:simple.lists.needsYou').toUpperCase()}  ${needs.length}`}
+            </Text>
+            <Card style={styles.listCard}>
+              {needs.map((line, index) => (
+                <RequestLine key={line.matterId} line={line} onOpen={setOpenMatterId} onBook={(target) => void book(target)} onOther={openOtherTime} busy={booking === line.matterId} divider={index > 0} testID={`matters-open-${line.matterId}`} />
+              ))}
+            </Card>
+          </View>
+        ) : null}
+
+        {progress.length > 0 ? (
+          <View style={styles.list} testID="matters-open-list">
+            <Text variant="labelLarge" style={[styles.listTitle, muted]}>
+              {`${t('matters:simple.lists.inProgress').toUpperCase()}  ${progress.length}`}
+            </Text>
+            <Card style={styles.listCard}>
+              {progress.map((line, index) => (
+                <RequestLine key={line.matterId} line={line} onOpen={setOpenMatterId} onBook={(target) => void book(target)} onOther={openOtherTime} busy={booking === line.matterId} divider={index > 0} testID={`matters-open-${line.matterId}`} />
+              ))}
+            </Card>
+          </View>
+        ) : null}
+
+        {finishedAll.length === 0 && needs.length === 0 && progress.length === 0 ? (
+          <Text variant="bodyMedium" style={[styles.empty, muted]} testID="matters-empty">
+            {t('matters:simple.lists.empty')}
+          </Text>
+        ) : null}
+
+        {finishedAll.length > 0 ? (
+          <View style={styles.list} testID="matters-finished">
+            <Pressable
+              onPress={() => setFinishedOpen((open) => !open)}
+              style={({ pressed }) => [styles.fold, { borderColor: colors.outlineVariant }, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: finishedOpen }}
+              testID="matters-finished-toggle"
+            >
+              <Text variant="titleSmall" style={[styles.grow, muted]}>
+                {t('matters:simple.lists.finished', { count: finishedAll.length })}
+              </Text>
+              <MaterialCommunityIcons name={finishedOpen ? 'chevron-up' : 'chevron-down'} size={22} color={colors.onSurfaceVariant} />
+            </Pressable>
+            {finishedOpen ? (
+              <Card style={styles.listCard}>
+                {finishedAll.map((line, index) => (
+                  <RequestLine key={line.matterId} line={line} onOpen={setOpenMatterId} divider={index > 0} testID={`matters-finished-${line.matterId}`} />
+                ))}
+              </Card>
+            ) : null}
+          </View>
         ) : null}
       </ScreenBody>
     );
   }
 
-  const answerBox = (label: string, button: string, testID: string): ReactElement => (
+  const micSmall = (
+    <IconButton
+      icon={voice.listening ? 'stop' : 'microphone'}
+      mode="contained-tonal"
+      size={20}
+      onPress={voice.toggleMic}
+      disabled={busy !== null}
+      accessibilityLabel={t(voice.listening ? 'matters:simple.box.stop' : 'matters:simple.box.speak')}
+      testID="matters-mic"
+    />
+  );
+  const stopSmall = voice.speaking ? (
+    <IconButton icon="volume-off" mode="contained-tonal" size={20} onPress={voice.stopSpeaking} accessibilityLabel={t('matters:voice.stop')} testID="matters-stop-speaking" />
+  ) : null;
+
+  const answerBox = (label: string, button: string, testID: string, filled: boolean): ReactElement => (
     <>
       <TextInput mode="outlined" label={label} value={answer} onChangeText={setAnswer} multiline maxLength={1000} testID={`${testID}-input`} />
       <MGButton
-        variant={draft.questions.length ? 'filled' : 'tonal'}
+        variant={filled ? 'filled' : 'tonal'}
         style={styles.action}
         onPress={() => void sendAnswer()}
         loading={busy === 'answer'}
@@ -692,93 +889,218 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     </>
   );
 
-  return (
-    <ScreenBody>
-      <Text variant="titleMedium" style={styles.title} testID="matters-title">
-        {draft.title}
+  const cancelLink = (
+    <MGButton variant="ghost" onPress={() => void cancel()} disabled={busy !== null} testID="matters-cancel">
+      {t('matters:simple.check.cancel')}
+    </MGButton>
+  );
+
+  const forwarded = draft.forwarded ? (
+    <Section title={t('matters:watch.theirEmail')} testID="matters-forwarded">
+      <Text variant="bodySmall" style={muted}>
+        {t('matters:email.from', {
+          value: draft.forwarded.fromEmail
+            ? `${draft.forwarded.fromName ? `${draft.forwarded.fromName} ` : ''}<${draft.forwarded.fromEmail}>`
+            : (draft.forwarded.fromName ?? t('matters:watch.unknownSender')),
+        })}
       </Text>
-      <View style={styles.buttons}>
-        {micButton}
-        {stopButton}
-      </View>
-      {draft.forwarded ? (
-        <Section title={t('matters:watch.theirEmail')} testID="matters-forwarded">
-          <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
-            {t('matters:email.from', {
-              value: draft.forwarded.fromEmail
-                ? `${draft.forwarded.fromName ? `${draft.forwarded.fromName} ` : ''}<${draft.forwarded.fromEmail}>`
-                : (draft.forwarded.fromName ?? t('matters:watch.unknownSender')),
-            })}
+      <Text variant="bodyMedium" style={styles.subject}>
+        {t('matters:email.subject', { value: draft.forwarded.subject || t('matters:watch.noSubject') })}
+      </Text>
+      <Text variant="bodyMedium" selectable>
+        {draft.forwarded.text}
+      </Text>
+    </Section>
+  ) : null;
+
+  // ---- the missing details, one question at a time ----
+  if (draft.questions.length > 0 || !draft.firstEmail || !draft.draftHash) {
+    const question = draft.questions[0] ?? '';
+    return (
+      <ScreenBody>
+        <View style={styles.titleRow}>
+          <Text variant="titleMedium" style={styles.grow} testID="matters-title">
+            {draft.title}
           </Text>
-          <Text variant="bodyMedium" style={styles.subject}>
-            {t('matters:email.subject', { value: draft.forwarded.subject || t('matters:watch.noSubject') })}
-          </Text>
-          <Text variant="bodyMedium" selectable>
-            {draft.forwarded.text}
-          </Text>
-        </Section>
-      ) : null}
-      {draft.questions.length > 0 ? (
-        <Section title={t('matters:questions.title')} testID="matters-questions">
-          {draft.questions.map((question) => (
-            <Text key={question} variant="bodyMedium" style={styles.line}>
+          {micSmall}
+          {stopSmall}
+        </View>
+        {forwarded}
+        {draft.questions.length > 0 ? (
+          <Card accent="primary" style={styles.hero} testID="matters-questions">
+            <Text variant="labelLarge" style={muted}>
+              {draft.questions.length > 1 ? t('matters:simple.check.question', { n: 1, total: draft.questions.length }) : t('matters:simple.check.oneDetail')}
+            </Text>
+            <Text variant="titleMedium" style={styles.line} testID="matters-question">
               {question}
             </Text>
-          ))}
-          {answerBox(t('matters:questions.answerLabel'), t('matters:questions.send'), 'matters-answer')}
-        </Section>
-      ) : null}
-      {draft.firstEmail && draft.draftHash ? (
-        <>
-          <Section title={t('matters:readBack.title')} testID="matters-readback">
-            <Text variant="bodyMedium" selectable>
-              {draft.readBack}
-            </Text>
-          </Section>
-          {mailbox?.connected ? (
-            <ListGroup>
-              <ListRow
-                icon="microsoft-outlook"
-                title={t('matters:mailbox.sendFromMine')}
-                supporting={draft.sendFrom === 'mailbox' ? (mailbox.address ?? '') : t('matters:mailbox.sendFromAssistant')}
-                trailing={
-                  <Switch
-                    value={draft.sendFrom === 'mailbox'}
-                    onValueChange={(on) => void sendFromMailbox(on)}
-                    disabled={busy !== null}
-                    testID="matters-send-from"
-                  />
-                }
-                testID="matters-send-from-row"
-              />
-            </ListGroup>
-          ) : null}
-          <Section title={t('matters:email.title')} testID="matters-email">
-            <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
-              {t('matters:email.from', { value: draft.firstEmail.from })}
-            </Text>
-            <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
-              {t('matters:email.to', { value: draft.firstEmail.to.join(', ') })}
-            </Text>
-            {draft.firstEmail.cc.length ? (
-              <Text variant="bodySmall" style={{ color: colors.onSurfaceVariant }}>
-                {t('matters:email.cc', { value: draft.firstEmail.cc.join(', ') })}
-              </Text>
+            {asksEndDate(question) ? (
+              <View style={styles.chips}>
+                {END_DATE_ANSWERS.map((key) => (
+                  <Chip key={key} mode="outlined" compact onPress={() => void sendAnswer(t(`matters:simple.check.quick.${key}Text`))} disabled={busy !== null} testID={`matters-quick-${key}`}>
+                    {t(`matters:simple.check.quick.${key}`)}
+                  </Chip>
+                ))}
+              </View>
             ) : null}
-            <Text variant="bodyMedium" style={styles.subject}>
-              {t('matters:email.subject', { value: draft.firstEmail.subject })}
+            {answerBox(t('matters:questions.answerLabel'), t('matters:simple.box.go'), 'matters-answer', true)}
+          </Card>
+        ) : null}
+        {cancelLink}
+      </ScreenBody>
+    );
+  }
+
+  // ---- Check and send ----
+  const email = draft.firstEmail;
+  const followUp = plan?.followUp;
+  const preview = email.text.replace(/\s+/g, ' ').trim();
+  const summaryRow = (icon: IconName, label: string, value: string, note: string | null, testID: string, last = false): ReactElement => (
+    <View style={[styles.sumRow, !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.outlineVariant }]} testID={testID}>
+      <MaterialCommunityIcons name={icon} size={22} color={colors.onSurfaceVariant} />
+      <View style={styles.grow}>
+        <Text variant="labelMedium" style={muted}>
+          {label}
+        </Text>
+        <Text variant="titleMedium">{value}</Text>
+        {note ? (
+          <Text variant="bodySmall" style={muted}>
+            {note}
+          </Text>
+        ) : null}
+      </View>
+    </View>
+  );
+  const meetingValue = plan?.meeting
+    ? [plan.meeting.when ?? t('matters:simple.check.meetingAny'), plan.meeting.minutes ? t('matters:simple.check.minutes', { count: plan.meeting.minutes }) : null].filter(Boolean).join(' · ')
+    : null;
+  const followValue =
+    followUp === 'none'
+      ? t('matters:simple.check.noReminders')
+      : followUp
+        ? followUp.every === 1
+          ? t('matters:simple.check.remindersDaily', { max: followUp.max })
+          : t('matters:simple.check.reminders', { every: followUp.every, max: followUp.max })
+        : null;
+  const safety = [t('matters:simple.check.safety'), plan?.copy === 'cc' ? t('matters:simple.check.copyCc') : plan?.copy === 'summary' ? t('matters:simple.check.copySummary') : null].filter(Boolean).join(' ');
+
+  return (
+    <ScreenBody>
+      <View style={styles.titleRow}>
+        <Text variant="labelLarge" style={[styles.grow, muted]}>
+          {t('matters:simple.check.title')}
+        </Text>
+        {micSmall}
+        {stopSmall}
+      </View>
+      <Text variant="headlineSmall" style={styles.title} accessibilityRole="header" testID="matters-title">
+        {draft.title}
+      </Text>
+      {forwarded}
+
+      <Card variant="outlined" style={styles.sumCard} testID="matters-readback">
+        {/* client feedback: who receives it, with the address, before confirming */}
+        {summaryRow(
+          'account-outline',
+          t('matters:simple.check.to'),
+          plan && plan.to.length ? plan.to.map((contact) => contact.name).join(', ') : email.to.join(', '),
+          plan && plan.to.length ? plan.to.map((contact) => contact.email).join(', ') : null,
+          'matters-check-to',
+          !meetingValue && !followValue && !mailbox?.connected,
+        )}
+        {meetingValue && plan?.meeting
+          ? summaryRow('calendar-clock', t('matters:simple.check.meeting'), meetingValue, t(plan.meeting.autoBook ? 'matters:simple.check.autoBook' : 'matters:simple.check.askBook'), 'matters-check-meeting', !followValue && !mailbox?.connected)
+          : null}
+        {followValue
+          ? summaryRow('email-sync-outline', t('matters:simple.check.noAnswer'), followValue, plan?.until ? t('matters:simple.check.until', { value: plan.until }) : null, 'matters-check-follow-up', !mailbox?.connected)
+          : null}
+        {mailbox?.connected ? (
+          <ListRow
+            icon="microsoft-outlook"
+            title={t('matters:mailbox.sendFromMine')}
+            supporting={draft.sendFrom === 'mailbox' ? (mailbox.address ?? '') : t('matters:mailbox.sendFromAssistant')}
+            trailing={<Switch value={draft.sendFrom === 'mailbox'} onValueChange={(on) => void sendFromMailbox(on)} disabled={busy !== null} testID="matters-send-from" />}
+            testID="matters-send-from-row"
+          />
+        ) : null}
+      </Card>
+
+      <Card variant="outlined" style={styles.sumCard} testID="matters-email">
+        <View style={styles.sumRow}>
+          <MaterialCommunityIcons name="email-outline" size={22} color={colors.onSurfaceVariant} />
+          <View style={styles.grow}>
+            <Text variant="labelMedium" style={muted}>
+              {plan?.emailLanguage ? t('matters:simple.check.emailIn', { language: plan.emailLanguage }) : t('matters:simple.check.email')}
             </Text>
-            <Text variant="bodyMedium" selectable>
-              {draft.firstEmail.text}
-            </Text>
-          </Section>
-          <MGButton onPress={() => void confirm()} loading={busy === 'confirm'} disabled={busy !== null} testID="matters-confirm">
-            {t('matters:confirm')}
-          </MGButton>
-          <View style={styles.change}>{answerBox(t('matters:change.label'), t('matters:change.send'), 'matters-change')}</View>
-        </>
+            {emailOpen ? (
+              <View testID="matters-email-full">
+                <Text variant="bodySmall" style={muted}>
+                  {t('matters:email.from', { value: email.from })}
+                </Text>
+                <Text variant="bodySmall" style={muted}>
+                  {t('matters:email.to', { value: email.to.join(', ') })}
+                </Text>
+                {email.cc.length ? (
+                  <Text variant="bodySmall" style={muted}>
+                    {t('matters:email.cc', { value: email.cc.join(', ') })}
+                  </Text>
+                ) : null}
+                <Text variant="bodyMedium" style={styles.subject}>
+                  {t('matters:email.subject', { value: email.subject })}
+                </Text>
+                <Text variant="bodyMedium" selectable>
+                  {email.text}
+                </Text>
+              </View>
+            ) : (
+              <Text variant="bodyMedium" numberOfLines={3} testID="matters-email-preview">
+                {`"${preview}"`}
+              </Text>
+            )}
+          </View>
+        </View>
+        <Pressable
+          onPress={() => setEmailOpen((open) => !open)}
+          style={({ pressed }) => [styles.foldRow, { borderTopColor: colors.outlineVariant }, pressed && styles.pressed]}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: emailOpen }}
+          testID="matters-email-toggle"
+        >
+          <Text variant="labelLarge" style={[styles.grow, { color: colors.primary }]}>
+            {t(emailOpen ? 'matters:simple.check.hideEmail' : 'matters:simple.check.showEmail')}
+          </Text>
+          <MaterialCommunityIcons name={emailOpen ? 'chevron-up' : 'chevron-down'} size={22} color={colors.primary} />
+        </Pressable>
+      </Card>
+
+      <View style={styles.safety} testID="matters-safety">
+        <MaterialCommunityIcons name="shield-check-outline" size={18} color={colors.success} />
+        <Text variant="bodySmall" style={[styles.grow, muted]}>
+          {safety}
+        </Text>
+      </View>
+
+      <MGButton icon="send" onPress={() => void confirm()} loading={busy === 'confirm'} disabled={busy !== null} contentStyle={styles.sendContent} testID="matters-confirm">
+        {t('matters:simple.check.send')}
+      </MGButton>
+      <View style={styles.links}>
+        <MGButton variant="ghost" icon="pencil" onPress={() => setEditOpen((open) => !open)} disabled={busy !== null} testID="matters-edit">
+          {t('matters:simple.check.edit')}
+        </MGButton>
+        {cancelLink}
+      </View>
+      {editOpen ? <View style={styles.change}>{answerBox(t('matters:change.label'), t('matters:change.send'), 'matters-change', false)}</View> : null}
+
+      <Pressable onPress={() => setDetailsOpen((open) => !open)} style={({ pressed }) => [styles.detailsLink, pressed && styles.pressed]} accessibilityRole="button" testID="matters-details-toggle">
+        <Text variant="labelMedium" style={muted}>
+          {t(detailsOpen ? 'matters:simple.check.hideDetails' : 'matters:simple.check.details')}
+        </Text>
+      </Pressable>
+      {detailsOpen ? (
+        <Text variant="bodySmall" style={[muted, styles.details]} selectable testID="matters-readback-full">
+          {draft.readBack}
+        </Text>
       ) : null}
-      {cancelRow}
     </ScreenBody>
   );
 }
@@ -786,23 +1108,37 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
 const styles = StyleSheet.create({
   explainer: { marginBottom: spacing.lg },
   title: { marginBottom: spacing.md },
+  titleRow: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.xs, marginBottom: spacing.xs },
   line: { marginBottom: spacing.sm },
   subject: { marginTop: spacing.sm, marginBottom: spacing.sm },
   action: { marginTop: spacing.md, marginBottom: spacing.md },
-  change: { marginTop: spacing.lg },
-  buttons: { flexDirection: 'row', flexWrap: 'wrap', columnGap: spacing.sm },
+  alignStart: { alignSelf: 'flex-start', marginBottom: spacing.sm },
+  change: { marginTop: spacing.sm },
   digestPart: { marginTop: spacing.md },
-  hint: { marginBottom: spacing.md },
   grow: { flex: 1 },
-  hero: { marginBottom: spacing.lg, padding: spacing.lg, rowGap: spacing.xs },
+  hero: { marginBottom: spacing.lg, padding: spacing.lg, rowGap: spacing.sm },
+  heroRow: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.md },
+  goRow: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.sm },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   loading: { marginTop: spacing.xl },
   heroTitle: { marginTop: spacing.sm },
-  heroRow: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.md },
-  heroBadges: { flexDirection: 'row', marginTop: spacing.md },
-  heroUsage: { marginTop: spacing.md },
-  sectionHead: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.sm },
+  list: { marginBottom: spacing.lg },
+  listTitle: { letterSpacing: 1.5, marginBottom: spacing.sm },
+  listCard: { padding: 0, overflow: 'hidden' },
+  empty: { marginBottom: spacing.lg },
+  fold: { flexDirection: 'row', alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderRadius: radii.lg, paddingHorizontal: spacing.md, paddingVertical: spacing.md, marginBottom: spacing.sm },
+  pressed: { opacity: 0.7 },
   partHead: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.sm, marginBottom: spacing.sm, marginTop: spacing.sm },
   point: { flexDirection: 'row', alignItems: 'flex-start', columnGap: spacing.md, marginBottom: spacing.lg },
   pointIcon: { width: 40, height: 40, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center' },
   question: { marginTop: spacing.sm },
+  sumCard: { padding: 0, overflow: 'hidden', marginBottom: spacing.md },
+  sumRow: { flexDirection: 'row', alignItems: 'flex-start', columnGap: spacing.md, padding: spacing.md },
+  foldRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.md, paddingVertical: spacing.md, borderTopWidth: StyleSheet.hairlineWidth },
+  safety: { flexDirection: 'row', alignItems: 'flex-start', columnGap: spacing.sm, marginBottom: spacing.lg },
+  sendContent: { paddingVertical: spacing.xs },
+  links: { flexDirection: 'row', justifyContent: 'center', columnGap: spacing.md, marginTop: spacing.sm },
+  detailsLink: { alignSelf: 'center', paddingVertical: spacing.sm },
+  details: { marginBottom: spacing.lg },
+  sentBox: { borderRadius: radii.xl, padding: spacing.xl, rowGap: spacing.sm, alignItems: 'flex-start', marginBottom: spacing.md },
 });

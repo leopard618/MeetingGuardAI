@@ -10,6 +10,81 @@ import type { Mandate, MatterDoc, SchedulingMode, Slot } from './model';
 
 const LOCALES: Readonly<Record<Language, string>> = { en: 'en-US', es: 'es-ES' };
 
+const EN_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const ES_MONTHS = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const EN_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const ES_DAYS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
+const EN_MONTH = String.raw`(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept?|Oct|Nov|Dec)\.?`;
+const ES_MONTH = String.raw`(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)`;
+const fold = (word: string) =>
+  word
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+const enMonthIndex = (word: string) => EN_MONTHS.findIndex((m) => m.toLowerCase().startsWith(word.toLowerCase().replace('.', '').slice(0, 3)));
+const esMonthIndex = (word: string) => (fold(word) === 'setiembre' ? 8 : ES_MONTHS.indexOf(fold(word)));
+/** Upper case when the word starts a sentence or a line ("Viernes, 4 de diciembre..."). */
+const cased = (word: string, text: string, offset: number) => {
+  const before = text.slice(0, offset).trimEnd();
+  return before === '' || /[.!?:\n]$/.test(before) ? word.charAt(0).toUpperCase() + word.slice(1) : word;
+};
+
+/**
+ * Dates in the email's own language (client test of December 2: a Spanish email said "antes del
+ * viernes, December 4"). The model writes the emails; when it slips into the other language for a
+ * date, code puts it right: in Spanish "December 4" and "Friday" become "4 de diciembre" and
+ * "viernes"; in English "viernes 4 de diciembre" becomes "Friday, December 4". A month name is
+ * changed only with a day number next to it (so "May" in "you may" stays), and in English a
+ * Spanish day name only inside such a date (it may be a person's name).
+ */
+export function localDates(text: string, language: Language): string {
+  if (language === 'es') {
+    return text
+      .replace(new RegExp(String.raw`\b${EN_MONTH}\s+(\d{1,2})(?:st|nd|rd|th)?\b`, 'g'), (_w, m: string, d: string) => `${Number(d)} de ${ES_MONTHS[enMonthIndex(m)]}`)
+      .replace(new RegExp(String.raw`\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?${EN_MONTH}(?![a-z])`, 'g'), (_w, d: string, m: string) => `${Number(d)} de ${ES_MONTHS[enMonthIndex(m)]}`)
+      .replace(/\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/g, (w: string, _d: string, offset: number, all: string) => cased(ES_DAYS[EN_DAYS.indexOf(w)]!, all, offset));
+  }
+  // in English only a whole Spanish date changes: a day name alone may be a name ("Domingo")
+  return text.replace(
+    new RegExp(String.raw`(?<![\p{L}])(?:(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo),?\s+)?(\d{1,2})\s+de\s+${ES_MONTH}(?![\p{L}])`, 'giu'),
+    (_w, day: string | undefined, d: string, m: string) => `${day ? `${EN_DAYS[ES_DAYS.map(fold).indexOf(fold(day))]}, ` : ''}${EN_MONTHS[esMonthIndex(m)]} ${Number(d)}`,
+  );
+}
+
+/** Spanish names of the cities that name the most used time zones (the rest keep their own name). */
+const ES_CITIES: Readonly<Record<string, string>> = {
+  'Mexico City': 'Ciudad de México',
+  'New York': 'Nueva York',
+  London: 'Londres',
+  'Sao Paulo': 'São Paulo',
+  Havana: 'La Habana',
+  Panama: 'Panamá',
+  Asuncion: 'Asunción',
+  Merida: 'Mérida',
+  Cancun: 'Cancún',
+  Mazatlan: 'Mazatlán',
+  Monterrey: 'Monterrey',
+  Lisbon: 'Lisboa',
+  Paris: 'París',
+  Berlin: 'Berlín',
+  Rome: 'Roma',
+  Brussels: 'Bruselas',
+  Amsterdam: 'Ámsterdam',
+  Zurich: 'Zúrich',
+  Canary: 'Canarias',
+  Tokyo: 'Tokio',
+};
+
+/**
+ * The time zone as people read it, in the email's language (client test of December 2: "hora de
+ * America/Mexico_City" was not clear): the city of the zone ("Mexico City time", "hora de Ciudad
+ * de México"); UTC and zones without a city keep their name.
+ */
+export function zoneLabel(timeZone: string, language: Language): string {
+  const city = timeZone.includes('/') ? timeZone.slice(timeZone.lastIndexOf('/') + 1).replace(/_/g, ' ') : timeZone;
+  return language === 'es' ? (ES_CITIES[city] ?? city) : city;
+}
+
 /** "Fri, Nov 13, 9:00 AM" in the mandate's zone (the zone name is said once, separately). */
 export function formatInstant(iso: string, timeZone: string, language: Language): string {
   return new Intl.DateTimeFormat(LOCALES[language], {
@@ -99,7 +174,7 @@ export function readBack(mandate: Mandate, ownerEmail: string | null, language: 
         ? `Seguimiento: si no hay respuesta, cada ${mandate.followUp.everyDays} ${mandate.followUp.everyDays === 1 ? 'día' : 'días'}, como máximo ${mandate.followUp.maxCount} ${mandate.followUp.maxCount === 1 ? 'vez' : 'veces'}.`
         : 'Seguimiento: ninguno.',
     );
-    lines.push(`Hasta: ${formatInstant(mandate.endsAt, z, language)} (${z}).`);
+    lines.push(`Hasta: ${formatInstant(mandate.endsAt, z, language)} (hora de ${zoneLabel(z, language)}).`);
     lines.push(
       mandate.copyOwner === 'cc' && ownerEmail
         ? `Tu copia: cada correo con copia a ${ownerEmail}.`
@@ -131,7 +206,7 @@ export function readBack(mandate: Mandate, ownerEmail: string | null, language: 
         ? `Follow-ups: if there is no answer, every ${mandate.followUp.everyDays} ${mandate.followUp.everyDays === 1 ? 'day' : 'days'}, at most ${mandate.followUp.maxCount} ${mandate.followUp.maxCount === 1 ? 'time' : 'times'}.`
         : 'Follow-ups: none.',
     );
-    lines.push(`Until: ${formatInstant(mandate.endsAt, z, language)} (${z}).`);
+    lines.push(`Until: ${formatInstant(mandate.endsAt, z, language)} (${zoneLabel(z, language)} time).`);
     lines.push(mandate.copyOwner === 'cc' && ownerEmail ? `Your copy: every email in copy to ${ownerEmail}.` : 'Your copy: one summary a day.');
     lines.push(`The emails are in ${mandate.language === 'es' ? 'Spanish' : 'English'}.`);
     lines.push('I never pay or negotiate money, agree to anything contractual or contact anyone else. Anything outside this, I ask you first.');
@@ -220,17 +295,26 @@ export function senderName(ownerName: string, language: Language): string {
   return name ? `AI assistant for ${name}` : 'Meeting Guard AI assistant';
 }
 
-/** Added by code under every email to a contact, so it always says what wrote it. */
+/** The website, in the email's language: the last line of every footer (people who get an email can find us). */
+export const SITE_LINK: Readonly<Record<Language, string>> = { en: 'https://meetingguard.ai', es: 'https://meetingguard.ai/es/' };
+
+/**
+ * Added by code under every email to a contact, so it always says what wrote it, and ends with a
+ * link to the website. The only link an email ever carries: fixed here, never written by the model
+ * (the reply guard still flags any link in the model's words).
+ */
 export function disclosureFooter(ownerName: string, language: Language): string {
   const name = safeDisplayName(ownerName);
   if (language === 'es') {
-    return name
-      ? `--\nSoy el asistente de IA de ${name}. Este correo lo ha escrito una IA en su nombre, con Meeting Guard AI, y ${name} está al tanto de esta conversación.`
-      : '--\nSoy un asistente de IA. Este correo lo ha escrito una IA, con Meeting Guard AI.';
+    const said = name
+      ? `Soy el asistente de IA de ${name}. Este correo lo ha escrito una IA en su nombre, con Meeting Guard AI, y ${name} está al tanto de esta conversación.`
+      : 'Soy un asistente de IA. Este correo lo ha escrito una IA, con Meeting Guard AI.';
+    return `--\n${said}\nPrueba Meeting Guard AI: ${SITE_LINK.es}`;
   }
-  return name
-    ? `--\nI am the AI assistant for ${name}. This email was written by AI on their behalf, with Meeting Guard AI, and ${name} is kept informed of this conversation.`
-    : '--\nI am an AI assistant. This email was written by AI, with Meeting Guard AI.';
+  const said = name
+    ? `I am the AI assistant for ${name}. This email was written by AI on their behalf, with Meeting Guard AI, and ${name} is kept informed of this conversation.`
+    : 'I am an AI assistant. This email was written by AI, with Meeting Guard AI.';
+  return `--\n${said}\nTry Meeting Guard AI: ${SITE_LINK.en}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -311,7 +395,7 @@ export function offerTimesText(input: {
   const owner = safeDisplayName(input.ownerName);
   const lines = input.slots.map((slot, i) => `${i + 1}. ${formatSlotStart(slot, input.timeZone, input.language)}`).join(String.fromCharCode(10));
   if (input.language === 'es') {
-    const meeting = `una reunión de ${input.durationMinutes} minutos (hora de ${input.timeZone})`;
+    const meeting = `una reunión de ${input.durationMinutes} minutos (hora de ${zoneLabel(input.timeZone, 'es')})`;
     const intro = input.nearest
       ? `Gracias. ${owner ? `${owner} no tiene` : 'No hay'} horas libres en ese momento, así que estas son las más cercanas para ${meeting}:`
       : `Gracias. Estas horas le vienen bien${owner ? ` a ${owner}` : ''} para ${meeting}:`;
@@ -325,7 +409,7 @@ ${lines}
 
 Saludos,`;
   }
-  const meeting = `a ${input.durationMinutes} minute meeting (${input.timeZone} time)`;
+  const meeting = `a ${input.durationMinutes} minute meeting (${zoneLabel(input.timeZone, 'en')} time)`;
   const intro = input.nearest
     ? `Thank you. ${owner ? `${owner} has` : 'There is'} no free time then, so these are the nearest free times for ${meeting}:`
     : `Thank you. These times work${owner ? ` for ${owner}` : ''} for ${meeting}:`;
@@ -349,14 +433,14 @@ export function confirmationText(input: { contactName: string; ownerName: string
     const has = owner ? ` ${owner} ya la tiene en su agenda.` : ' Ya está en la agenda.';
     return `Hola${name ? ` ${name}` : ''},
 
-Gracias. La reunión queda confirmada: ${when} (hora de ${input.timeZone}).${has}
+Gracias. La reunión queda confirmada: ${when} (hora de ${zoneLabel(input.timeZone, 'es')}).${has}
 
 Saludos,`;
   }
   const has = owner ? ` ${owner} has it in the calendar.` : ' It is in the calendar.';
   return `Hello${name ? ` ${name}` : ''},
 
-Thank you. The meeting is confirmed: ${when} (${input.timeZone} time).${has}
+Thank you. The meeting is confirmed: ${when} (${zoneLabel(input.timeZone, 'en')} time).${has}
 
 Best,`;
 }
@@ -374,13 +458,13 @@ export function movedText(input: { contactName: string; ownerName: string; from:
   if (input.language === 'es') {
     return `Hola${name ? ` ${name}` : ''},
 
-Un cambio${owner ? ` de parte de ${owner}` : ''}: la reunión pasa a ser ${when} (hora de ${input.timeZone}), en lugar de ${before}. ¿Le viene bien la nueva hora?
+Un cambio${owner ? ` de parte de ${owner}` : ''}: la reunión pasa a ser ${when} (hora de ${zoneLabel(input.timeZone, 'es')}), en lugar de ${before}. ¿Le viene bien la nueva hora?
 
 Saludos,`;
   }
   return `Hello${name ? ` ${name}` : ''},
 
-A change${owner ? ` from ${owner}` : ''}: the meeting is now ${when} (${input.timeZone} time), instead of ${before}. Does the new time work for you?
+A change${owner ? ` from ${owner}` : ''}: the meeting is now ${when} (${zoneLabel(input.timeZone, 'en')} time), instead of ${before}. Does the new time work for you?
 
 Best,`;
 }

@@ -29,7 +29,8 @@ import { UpstreamError } from '../assistant/errors';
 import { safetyIdentifierFor } from '../assistant/llm';
 import type { PromptMessage } from '../assistant/prompt';
 import type { ToolDefinition } from '../assistant/tools';
-import { readClockTimes, resolveDue } from '../commitments/due';
+import { resolveDue } from '../commitments/due';
+import { readMeetingTimes } from './scheduling';
 import { loadBusy } from './availability';
 import { composeMatterEmail } from './email';
 import { guardReply } from './guard';
@@ -55,7 +56,7 @@ import { mandateText, threadText } from './read';
 import { THREAD_MESSAGES, cardDoc } from './replies';
 import { nextActionAt } from './schedule';
 import { checkSend } from './sendCheck';
-import { MOVE_TEXT, formatInstant, movedText, replySubject } from './text';
+import { MOVE_TEXT, formatInstant, localDates, movedText, replySubject } from './text';
 
 export const WRITE_TOOL = 'write_email';
 export const MOVE_TOOL = 'read_new_time';
@@ -213,7 +214,7 @@ export function handleMatterMessage(callerIn: MatterCaller | null, data: unknown
       logger.warn('matters.message_model_failed', { uid: caller.uid, matterId, kind: failureKind(error) });
       throw error instanceof SpendCapReachedError ? limitError('spend') : matterError('upstream_error');
     }
-    const body = typeof args?.body === 'string' ? plainEmail(args.body).slice(0, MATTER_LIMITS.replyChars) : '';
+    const body = typeof args?.body === 'string' ? localDates(plainEmail(args.body), matter.mandate?.language ?? matter.language).slice(0, MATTER_LIMITS.replyChars) : '';
     if (!body) {
       await countModelCall(caller.uid, matterId, tokens, deps);
       const asked = typeof args?.question === 'string' ? plainEmail(args.question).slice(0, MATTER_LIMITS.answerChars) : '';
@@ -312,7 +313,7 @@ export function newStart(input: { args: Record<string, unknown> | null; words: s
     time = typeof input.args.time === 'string' && CLOCK.test(input.args.time) ? input.args.time : null;
   } else {
     const dates = [...new Set(resolveDue(input.words, todayInZone(zone, input.now)).dates.filter(isLocalDate))];
-    const times = readClockTimes(input.words);
+    const times = readMeetingTimes(input.words);
     date = dates.length === 1 ? dates[0]! : null;
     // "from 10 am to 10 pm": the time it moves to is the last one said
     time = times.length >= 1 ? times[times.length - 1]! : null;

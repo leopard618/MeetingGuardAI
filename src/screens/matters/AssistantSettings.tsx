@@ -13,7 +13,7 @@
  * leaving with changes not saved asks first.
  * Every string lives in the "matters" namespace (EN + ES).
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Alert, BackHandler, Platform, StyleSheet, View } from 'react-native';
 import { Chip, IconButton, ProgressBar, SegmentedButtons, Switch, Text, TextInput, TouchableRipple } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
@@ -37,6 +37,8 @@ export interface AssistantSettingsProps {
   onBack(): void;
   onSaved(settings: MatterSettingsResponse): void;
   onMailbox(mailbox: MatterMailboxResponse): void;
+  /** The simple assistant: the daily summary and the forwarding address live here now. */
+  extras?: ReactNode;
   /** React Navigation: leaving the screen with changes not saved asks first. */
   navigation?: {
     addListener?(event: 'beforeRemove', listener: (event: { preventDefault(): void; data: { action: unknown } }) => void): () => void;
@@ -106,7 +108,7 @@ function Label({ children }: { children: string }): ReactElement {
   );
 }
 
-export function AssistantSettings({ settings, mailbox, usage, language, onBack, onSaved, onMailbox, navigation }: AssistantSettingsProps): ReactElement {
+export function AssistantSettings({ settings, mailbox, usage, language, onBack, onSaved, onMailbox, extras, navigation }: AssistantSettingsProps): ReactElement {
   const t = useT();
   const { colors } = useAppTheme();
   const [saved, setSaved] = useState<MatterPrefs>(settings.prefs);
@@ -413,6 +415,8 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
             {usage.voiceMinutes.limit > 0 ? meter('matters:settings.usageVoice', usage.voiceMinutes.used, usage.voiceMinutes.limit, 'matters-settings-usage-voice') : null}
           </Section>
         ) : null}
+
+        {extras}
 
         {dirty ? <Hint>{t('matters:settings.unsaved')}</Hint> : null}
       </View>

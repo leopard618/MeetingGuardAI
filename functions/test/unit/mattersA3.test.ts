@@ -9,10 +9,10 @@ import { allowedRanges, busyIntervals, fitSlot, freeSlots, offerSlots, searchBou
 import { handleMatterChange, handleMatterSetStatus } from '../../src/matters/manage';
 import { draftHash, type EmailAuth, type Mandate } from '../../src/matters/model';
 import { BOOKED_MEETING_SOURCE, handleInboundRead, handleMatterDecide, handleMatterView, meetingIdFor, runMatterTick } from '../../src/matters/replies';
-import { withoutSchedulingWords, type ProposalSpec } from '../../src/matters/read';
-import { readRange, readRangeOf, resolvePick } from '../../src/matters/scheduling';
+import { isPlainYes, withoutSchedulingWords, type ProposalSpec } from '../../src/matters/read';
+import { proposedSlots, readMeetingTimes, readRange, readRangeOf, resolvePick } from '../../src/matters/scheduling';
 import { checkSend } from '../../src/matters/sendCheck';
-import { offerTimesText } from '../../src/matters/text';
+import { localDates, offerTimesText, zoneLabel } from '../../src/matters/text';
 import { CALLER, DOMAIN, FakeCalendar, NOW, REQUEST, inboundPayload, makeDeps, proposal } from './mattersFakes';
 
 jest.mock('firebase-functions/logger', () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -168,9 +168,97 @@ describe('resolvePick (code reads the time)', () => {
     expect(pick('el martes a las 10:00')).toEqual({ start: '2026-11-17T09:00:00.000Z', end: '2026-11-17T09:30:00.000Z' });
     expect(pick('Friday 9:00')).toEqual(SLOT_FRI);
     expect(pick('Tuesday or Wednesday at 10:00')).toBeNull();
-    expect(pick('Tuesday at 10')).toBeNull();
+    // a bare hour is a working-day hour (client test of December 2: "a las 12")
+    expect(pick('Tuesday at 10')).toEqual({ start: '2026-11-17T09:00:00.000Z', end: '2026-11-17T09:30:00.000Z' });
     expect(pick('in the morning')).toBeNull();
     expect(pick('every day at 10:00')).toBeNull();
+  });
+});
+
+describe('client test (Dec 2): "I am available any day next week" gets free times, not a vague reply', () => {
+  it('the read rules name it, and the times go out at once in auto mode', async () => {
+    const ctx = await activeMatter({ autoSchedule: true });
+    ctx.clock.now = new Date(NOW.getTime() + HOUR);
+    const id = await reply(ctx, 'I am available any day next week.');
+    await read(ctx, id, assess({ intent: 'asks_for_times', time_words: 'any day next week' }));
+    const prompt = JSON.stringify(ctx.llm.requests.at(-1)!);
+    expect(prompt).toContain('I am available any day next week');
+    expect(prompt).toContain('Never answer such an email with a reply that only thanks them or asks for details.');
+    expect(ctx.store.eventTypes('u1', ctx.matterId)).toContain('times_offered');
+    expect(ctx.sender.sent).toHaveLength(2);
+    expect((await matter(ctx))!.offeredSlots.length).toBeGreaterThan(0);
+  });
+});
+
+describe('client feedback (Dec 1): a yes to the time the plan proposed books it', () => {
+  // the plan says "today at 6 pm": Thu 2026-11-12, 18:00 Madrid = 17:00 UTC
+  const SIX = { start: '2026-11-12T17:00:00.000Z', end: '2026-11-12T17:30:00.000Z' };
+  const atSix = (end = '2026-11-12T18:30') => ({ meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-11-12T18:00', end }] } });
+
+  it('proposedSlots: exact times only, and only when every window is one', () => {
+    const w = (start: string, end: string) => ({ start, end });
+    expect(proposedSlots(null)).toEqual([]);
+    expect(proposedSlots({ durationMinutes: 30, windows: [] })).toEqual([]);
+    expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, SIX.end)] })).toEqual([SIX]);
+    // up to just under two meetings long is still that one time
+    expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, '2026-11-12T17:59:00.000Z')] })).toEqual([SIX]);
+    // two exact times: both, earliest first
+    expect(proposedSlots({ durationMinutes: 30, windows: [w(SLOT_FRI.start, SLOT_FRI.end), w(SIX.start, SIX.end)] })).toEqual([SIX, SLOT_FRI]);
+    // a window with room for a choice, or too short for the meeting: nothing is proposed
+    expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, '2026-11-12T18:00:00.000Z')] })).toEqual([]);
+    expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, SIX.end), w(SLOT_FRI.start, '2026-11-13T12:00:00.000Z')] })).toEqual([]);
+    expect(proposedSlots({ durationMinutes: 60, windows: [w(SIX.start, SIX.end)] })).toEqual([]);
+  });
+
+  it('a yes to the one offered time is that time, with or without its number', () => {
+    const yes = (words: string | null, choice: number | null) => resolvePick({ words, choice, offered: [SIX], emailAt: NOW.toISOString(), zone: ZONE, durationMinutes: 30 });
+    expect(yes(null, 1)).toEqual(SIX);
+    expect(yes(null, null)).toEqual(SIX);
+    expect(yes('Sí, perfecto', null)).toEqual(SIX);
+    // other words still decide: another day or clock time is not a yes to the offered one
+    expect(yes('mejor el viernes', null)).toBeNull();
+    expect(yes('a las 19:00', 1)).toBeNull();
+    // with several offered times a bare yes says nothing
+    expect(resolvePick({ words: null, choice: null, offered: [SIX, SLOT_FRI], emailAt: NOW.toISOString(), zone: ZONE, durationMinutes: 30 })).toBeNull();
+  });
+
+  it("the confirmed plan offers its exact time, and the contact's plain yes books it and confirms it", async () => {
+    const ctx = await activeMatter({ autoSchedule: true }, atSix());
+    expect((await matter(ctx))!.offeredSlots).toEqual([SIX]);
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const id = await reply(ctx, 'Sí, perfecto, allí estaré.');
+    await read(ctx, id, assess({ intent: 'picks_time', quote: 'Sí, perfecto, allí estaré.', offered_choice: 1 }));
+    const doc = (await matter(ctx))!;
+    expect(doc.booking).toMatchObject({ start: SIX.start, end: SIX.end, by: 'auto' });
+    expect(meetings(ctx)).toHaveLength(1);
+    expect(ctx.sender.sent[1]!.text).toContain('The meeting is confirmed');
+    expect(pending(ctx).map((c) => c.kind)).toEqual(['goal_reached']);
+    expect(ctx.store.eventTypes('u1', ctx.matterId)).toEqual(expect.arrayContaining(['reply_read', 'meeting_booked']));
+  });
+
+  it('the yes books it also when the model gives no number', async () => {
+    const ctx = await activeMatter({ autoSchedule: true }, atSix());
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const id = await reply(ctx, 'Ok, nos vemos.');
+    await read(ctx, id, assess({ intent: 'picks_time', quote: 'Ok, nos vemos.' }));
+    expect((await matter(ctx))!.booking).toMatchObject({ start: SIX.start });
+  });
+
+  it('ask mode: the yes is a card with that time, booked with one tap', async () => {
+    const ctx = await activeMatter({}, atSix());
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const id = await reply(ctx, 'Sí, perfecto.');
+    await read(ctx, id, assess({ intent: 'picks_time', quote: 'Sí, perfecto.', offered_choice: 1 }));
+    expect(pending(ctx)).toEqual([expect.objectContaining({ kind: 'time_proposal', reason: 'ask_before_booking', slot: SIX })]);
+    expect(meetings(ctx)).toHaveLength(0);
+  });
+
+  it('one moment drafted as "18:00 to 18:00" is that time for the meeting\'s length; a range proposes nothing', async () => {
+    const moment = await activeMatter({ autoSchedule: true }, atSix('2026-11-12T18:00'));
+    expect((await matter(moment))!.mandate!.meeting!.windows).toEqual([SIX]);
+    expect((await matter(moment))!.offeredSlots).toEqual([SIX]);
+    const range = await activeMatter({ autoSchedule: true }, atSix('2026-11-12T20:00'));
+    expect((await matter(range))!.offeredSlots).toEqual([]);
   });
 });
 
@@ -207,7 +295,7 @@ describe('offering free times', () => {
     const [card] = pending(ctx);
     expect(card).toMatchObject({ kind: 'reply_draft', reason: 'auto_reply_off', offers: [SLOT_THU, { start: '2026-11-13T09:30:00.000Z', end: '2026-11-13T10:00:00.000Z' }, SLOT_MON] });
     expect(card!.draft!.text).toContain('1. Thu, Nov 12, 3:00 PM\n2. Fri, Nov 13, 10:30 AM\n3. Mon, Nov 16, 9:00 AM');
-    expect(card!.draft!.text).toContain('(Europe/Madrid time)');
+    expect(card!.draft!.text).toContain('(Madrid time)');
     expect((await matter(ctx))!.offeredSlots).toEqual([]);
     expect(ctx.store.eventTypes('u1', ctx.matterId)).toContain('times_offered');
     await handleMatterDecide(CALLER, { matterId: ctx.matterId, target: 'approval', id: card!.id, action: 'approve', draftHash: card!.draftHash! }, ctx.deps);
@@ -266,7 +354,7 @@ describe('booking', () => {
     expect(doc.booking).toMatchObject({ meetingId, start: SLOT_FRI.start, end: SLOT_FRI.end, by: 'auto' });
     const confirmation = ctx.sender.sent[2]!;
     expect(confirmation.to).toEqual(['carlos@example.com']);
-    expect(confirmation.text).toContain('The meeting is confirmed: Fri, Nov 13, 9:00 AM to 9:30 AM (Europe/Madrid time).');
+    expect(confirmation.text).toContain('The meeting is confirmed: Fri, Nov 13, 9:00 AM to 9:30 AM (Madrid time).');
     expect(confirmation.inReplyTo).toBe('<CAF=abc123@mail.gmail.com>');
     expect(pending(ctx).map((c) => c.kind)).toEqual(['goal_reached']);
     // no follow-up after the booking: the next look is the end date
@@ -480,7 +568,7 @@ describe('when the contact says when (device test fixes)', () => {
     other.clock.now = new Date(NOW.getTime() + HOUR);
     await read(other, await reply(other, 'Can we do Saturday?'), assess({ quote: 'Can we do Saturday?', time_words: 'Saturday' }));
     expect((await matter(other))!.offeredSlots).toEqual([SLOT_THU, SLOT_FRI, SLOT_MON]);
-    expect(other.sender.sent[1]!.text).toContain('no free time then, so these are the nearest free times for a 30 minute meeting (Europe/Madrid time):');
+    expect(other.sender.sent[1]!.text).toContain('no free time then, so these are the nearest free times for a 30 minute meeting (Madrid time):');
   });
 
   it('a named day without a clock time gets a choice of times that day', async () => {
@@ -525,9 +613,9 @@ describe('when the contact says when (device test fixes)', () => {
 
   it('says in Spanish too that the times are the nearest ones', () => {
     const text = offerTimesText({ contactName: 'Lucía Pérez', ownerName: 'Ana', slots: [SLOT_FRI], durationMinutes: 30, timeZone: ZONE, language: 'es', nearest: true });
-    expect(text).toContain('Ana no tiene horas libres en ese momento, así que estas son las más cercanas para una reunión de 30 minutos (hora de Europe/Madrid):');
+    expect(text).toContain('Ana no tiene horas libres en ese momento, así que estas son las más cercanas para una reunión de 30 minutos (hora de Madrid):');
     expect(offerTimesText({ contactName: 'Lucía', ownerName: '', slots: [SLOT_FRI], durationMinutes: 30, timeZone: ZONE, language: 'en', nearest: true })).toContain(
-      'Thank you. There is no free time then, so these are the nearest free times for a 30 minute meeting (Europe/Madrid time):',
+      'Thank you. There is no free time then, so these are the nearest free times for a 30 minute meeting (Madrid time):',
     );
   });
 
@@ -665,6 +753,18 @@ describe('matterAsk', () => {
     expect(unsure.answer).toContain('"Invoice from Lucia" is running.');
   });
 
+  it('words that are not about the matters (one assistant): nothing answered or recorded, the app hands them on', async () => {
+    const ctx = await activeMatter();
+    const before = (await matter(ctx))!;
+    const other = await ask(ctx, 'Create a meeting with Carlos tomorrow at 3 pm', { intent: 'other', matter_ref: 'm1', answer: 'Sure!' });
+    expect(other).toEqual({ intent: 'other', matterId: null, title: null, answer: '' });
+    expect((await matter(ctx))!.usage.modelCalls).toBe(before.usage.modelCalls);
+    expect(JSON.stringify(ctx.llm.requests.at(-1)!.tools)).toContain('other: not about the matters');
+    // on a matter page the words are about that matter: a status answer
+    const onPage = await ask(ctx, 'And the agenda?', { intent: 'other', matter_ref: null, answer: '' }, { matterId: ctx.matterId });
+    expect(onPage).toMatchObject({ intent: 'status', matterId: ctx.matterId });
+  });
+
   it('matches matters by contact name or title words in code', () => {
     const doc = (title: string, name: string) => ({ title, mandate: { contacts: [{ name, email: 'x@example.com' }] } }) as never;
     const listed = [
@@ -706,5 +806,218 @@ describe('matterSpeak (demo only)', () => {
     expect(spoken).toEqual({ audioBase64: Buffer.from('mp3-bytes').toString('base64'), chars: 27, estCostUsd: expect.any(Number) });
     expect(speech).toHaveBeenCalledWith('Carlos has not replied yet.', 'en');
     expect((await matter(ctx))!.usage.speechChars).toBe(27);
+  });
+});
+
+describe('client test (Dec 2, Francisco): "Puede ser el próximo viernes a las 12 del día" books Friday at 12', () => {
+  // NOW is Thu 2026-11-12, 10:00 Madrid; "el próximo viernes" reads Fri 13 or Fri 20
+  const FRI_NOON = { start: '2026-11-13T11:00:00.000Z', end: '2026-11-13T11:30:00.000Z' };
+  const SAID = 'Puede ser el próximo viernes a las 12 del día';
+
+  it('reads the clock times people write, in Spanish and English', () => {
+    expect(readMeetingTimes('a las 12 del día')).toEqual(['12:00']);
+    expect(readMeetingTimes('a las 12')).toEqual(['12:00']);
+    expect(readMeetingTimes('al mediodía')).toEqual(['12:00']);
+    expect(readMeetingTimes('Friday at noon')).toEqual(['12:00']);
+    expect(readMeetingTimes('a las 4 de la tarde')).toEqual(['16:00']);
+    expect(readMeetingTimes('a las 4 y media de la tarde')).toEqual(['16:30']);
+    expect(readMeetingTimes('mañana a las 10 de la mañana')).toEqual(['10:00']);
+    expect(readMeetingTimes('a la una')).toEqual(['13:00']);
+    expect(readMeetingTimes('el lunes a las 9')).toEqual(['09:00']);
+    expect(readMeetingTimes('at 3')).toEqual(['15:00']);
+    expect(readMeetingTimes('at 7 in the evening')).toEqual(['19:00']);
+    // what was read before stays the same, and is never read twice
+    expect(readMeetingTimes('a las 16:00')).toEqual(['16:00']);
+    expect(readMeetingTimes('at 10:30')).toEqual(['10:30']);
+    expect(readMeetingTimes('Friday at 3 pm')).toEqual(['15:00']);
+    // two times, or none, say nothing exact
+    expect(readMeetingTimes('a las 4 o a las 5 de la tarde')).toHaveLength(2);
+    expect(readMeetingTimes('any morning next week')).toEqual([]);
+    expect(readMeetingTimes('we are 3 people')).toEqual([]);
+  });
+
+  it('"next Friday" keeps the one reading inside the plan; with both inside, nothing is guessed', () => {
+    const pick = (to: string) => resolvePick({ words: 'el próximo viernes a las 12 del día', choice: null, offered: [], emailAt: NOW.toISOString(), zone: ZONE, durationMinutes: 30, within: { from: '2026-11-12', to } });
+    expect(pick('2026-11-16')).toEqual(FRI_NOON);
+    expect(pick('2026-11-30')).toBeNull();
+    // without the plan's days, as before: two readings, nothing
+    expect(resolvePick({ words: 'next Friday at noon', choice: null, offered: [], emailAt: NOW.toISOString(), zone: ZONE, durationMinutes: 30 })).toBeNull();
+  });
+
+  it('read as a request for times, a day with a clock time is still booked, never answered with a list', async () => {
+    const ctx = await activeMatter({ autoSchedule: true }, { ends_at: '2026-11-16T18:00' });
+    ctx.clock.now = new Date(NOW.getTime() + HOUR);
+    const id = await reply(ctx, `${SAID}\n\nGracias`);
+    // the read Francisco got: asks_for_times with only the day as time words
+    await read(ctx, id, assess({ intent: 'asks_for_times', time_words: 'el próximo viernes', quote: SAID }));
+    const doc = (await matter(ctx))!;
+    expect(doc.booking).toMatchObject({ start: FRI_NOON.start, end: FRI_NOON.end, by: 'auto' });
+    expect(ctx.store.eventTypes('u1', ctx.matterId)).not.toContain('times_offered');
+    expect(ctx.store.eventTypes('u1', ctx.matterId)).toContain('meeting_booked');
+    expect(ctx.sender.sent.at(-1)!.text).toContain('The meeting is confirmed');
+  });
+
+  it('read as a proposed time, the same words book it too; a busy Friday becomes a card, not a list', async () => {
+    const ctx = await activeMatter({ autoSchedule: true }, { ends_at: '2026-11-16T18:00' });
+    ctx.clock.now = new Date(NOW.getTime() + HOUR);
+    const id = await reply(ctx, SAID);
+    await read(ctx, id, assess({ intent: 'picks_time', time_words: SAID, quote: SAID }));
+    expect((await matter(ctx))!.booking).toMatchObject({ start: FRI_NOON.start });
+
+    const busy = await activeMatter({ autoSchedule: true }, { ends_at: '2026-11-16T18:00' });
+    busy.calendar.add(FRI_NOON.start, 30);
+    busy.clock.now = new Date(NOW.getTime() + HOUR);
+    const second = await reply(busy, SAID);
+    await read(busy, second, assess({ intent: 'asks_for_times', time_words: 'el próximo viernes', quote: SAID }));
+    expect((await matter(busy))!.booking).toBeNull();
+    expect(pending(busy).map((c) => [c.kind, c.reason])).toEqual([['time_proposal', 'slot_busy']]);
+    expect(busy.store.eventTypes('u1', busy.matterId)).not.toContain('times_offered');
+  });
+
+  it('the rules tell the read that a suggested day and time is a proposed time', async () => {
+    const ctx = await activeMatter({ autoSchedule: true });
+    ctx.clock.now = new Date(NOW.getTime() + HOUR);
+    const id = await reply(ctx, SAID);
+    await read(ctx, id, assess({ intent: 'picks_time', time_words: SAID, quote: SAID }));
+    const prompt = JSON.stringify(ctx.llm.requests.at(-1)!);
+    expect(prompt).toContain('A day with a clock time is ALWAYS picks_time');
+    expect(prompt).toContain('Puede ser el próximo viernes a las 12 del día');
+  });
+});
+
+describe('client test (Dec 2, Francisco): dates and the time zone in the email language', () => {
+  it('a Spanish email never says "December 4"; an English one never says "4 de diciembre"', () => {
+    expect(localDates('coordinar una reunión antes del viernes, December 4.', 'es')).toBe('coordinar una reunión antes del viernes, 4 de diciembre.');
+    expect(localDates('Nos vemos el Friday, Dec 4th.', 'es')).toBe('Nos vemos el viernes, 4 de diciembre.');
+    expect(localDates('Friday, December 4 works.', 'es')).toBe('Viernes, 4 de diciembre works.');
+    expect(localDates('el 4 of December', 'es')).toBe('el 4 de diciembre');
+    expect(localDates('See you on viernes 4 de diciembre.', 'en')).toBe('See you on Friday, December 4.');
+    // a name, or "may", is never touched
+    expect(localDates('Hello Domingo, you may reply on Friday.', 'en')).toBe('Hello Domingo, you may reply on Friday.');
+    expect(localDates('Hola Domingo, el viernes 4 de diciembre.', 'es')).toBe('Hola Domingo, el viernes 4 de diciembre.');
+  });
+
+  it('the time zone is its city, in the email language', () => {
+    expect(zoneLabel('America/Mexico_City', 'es')).toBe('Ciudad de México');
+    expect(zoneLabel('America/Mexico_City', 'en')).toBe('Mexico City');
+    expect(zoneLabel('America/Argentina/Buenos_Aires', 'es')).toBe('Buenos Aires');
+    expect(zoneLabel('UTC', 'en')).toBe('UTC');
+    const text = offerTimesText({ contactName: 'Vicente', ownerName: 'Francisco Maldonado', slots: [{ start: '2026-12-04T15:00:00.000Z', end: '2026-12-04T15:30:00.000Z' }], durationMinutes: 30, timeZone: 'America/Mexico_City', language: 'es' });
+    expect(text).toContain('(hora de Ciudad de México)');
+    expect(text).not.toContain('America/Mexico_City');
+  });
+});
+
+describe("Francisco's request of December 2, replayed from its stored data", () => {
+  // the stored request: Mexico City, "Hasta este viernes" (ends Fri Dec 4, 23:59), automatic
+  // booking; Vicente's reply came at 17:40 UTC and was read as picks_time. The old reader saw no
+  // clock time in "a las 12 del día" and two Fridays in "el próximo viernes", so it offered ONE
+  // time (Fri 9:00) instead of booking Friday at 12:00.
+  const MX = 'America/Mexico_City';
+  const SAID = 'Puede ser el próximo viernes a las 12 del día';
+  const FRI_NOON_MX = { start: '2026-12-04T18:00:00.000Z', end: '2026-12-04T18:30:00.000Z' };
+
+  async function franciscoMatter() {
+    const clock = { now: new Date('2026-12-02T17:38:14.000Z') };
+    let seq = 0;
+    const calendar = new FakeCalendar();
+    const ctx = makeDeps({ now: () => clock.now, random: () => `r${++seq}`, meetings: calendar, prices: { inPerM: 0.4, outPerM: 1.6 }, autoSchedule: true });
+    ctx.llm.queue.push(
+      proposal({
+        title: 'Reunión con Vicente',
+        goal: 'Organizar una reunión con Vicente antes de este viernes, es decir, antes del viernes, December 4.',
+        may_ask: ['confirmar disponibilidad para una reunión', 'proponer horarios disponibles'],
+        ends_at: '2026-12-04T23:59',
+        email_language: 'es',
+        first_email: { subject: 'Reunión con Vicente', text: 'Hola Carlos,\n\nTe escribo en nombre de Francisco Maldonado para coordinar una reunión antes del viernes, December 4. ¿Podrías compartir tu disponibilidad para estos días?\n\nSaludos,' },
+      }),
+    );
+    const draft = await handleMatterDraft(CALLER, { text: 'Organiza una reunión con Carlos\ncarlos@example.com\nHasta este viernes', source: 'text', language: 'es', timeZone: MX }, ctx.deps);
+    await handleMatterConfirm(CALLER, { matterId: draft.matterId, draftHash: draft.draftHash }, ctx.deps);
+    clock.now = new Date('2026-12-02T17:40:07.000Z');
+    return { ...ctx, clock, calendar, draft, matterId: draft.matterId };
+  }
+
+  it('the plan and the first email say the date in Spanish, and the zone as a city', async () => {
+    const ctx = await franciscoMatter();
+    const doc = (await matter(ctx))!;
+    expect(doc.mandate!.goal).toContain('antes del viernes, 4 de diciembre');
+    expect(doc.firstEmail!.text).toContain('antes del viernes, 4 de diciembre');
+    expect(ctx.sender.sent[0]!.text).not.toContain('December');
+    expect(doc.readBack).toContain('(hora de Ciudad de México)');
+    expect(doc.readBack).not.toContain('America/Mexico_City');
+  });
+
+  it.each([
+    ['the whole sentence as time words', SAID],
+    ['only the day as time words', 'el próximo viernes'],
+  ])('Vicente\'s reply books Friday at 12:00 (%s)', async (_label, words) => {
+    const ctx = await franciscoMatter();
+    const id = await reply(ctx, `${SAID}\n\nGracias`);
+    await read(ctx, id, assess({ intent: 'picks_time', time_words: words, quote: SAID }));
+    const doc = (await matter(ctx))!;
+    expect(doc.booking).toMatchObject({ start: FRI_NOON_MX.start, end: FRI_NOON_MX.end, by: 'auto' });
+    expect(ctx.store.eventTypes('u1', ctx.matterId)).not.toContain('times_offered');
+    const confirmation = ctx.sender.sent.at(-1)!.text;
+    expect(confirmation).toContain('La reunión queda confirmada');
+    expect(confirmation).toContain('(hora de Ciudad de México)');
+  });
+
+  it('"el próximo viernes" without a time offers a choice of times that Friday, not one', async () => {
+    const ctx = await franciscoMatter();
+    const id = await reply(ctx, 'Puede ser el próximo viernes');
+    await read(ctx, id, assess({ intent: 'picks_time', time_words: 'el próximo viernes', quote: 'Puede ser el próximo viernes' }));
+    const offered = (await matter(ctx))!.offeredSlots;
+    expect(offered).toHaveLength(3);
+    expect(offered.every((slot) => slot.start.startsWith('2026-12-04'))).toBe(true);
+  });
+});
+
+describe('Francisco\'s requests of November 29 and December 1: a plain yes to the proposed time books it', () => {
+  // the plan proposed one time ("hoy a las 6:00 pm", "el lunes a las 10"); the contact answered
+  // "Confirmo" and "Francisco estoy de acuerdo", read as nothing_to_do and goal_reached: no meeting
+  const SIX = { start: '2026-11-12T17:00:00.000Z', end: '2026-11-12T17:30:00.000Z' };
+  const atSix = { meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-11-12T18:00', end: '2026-11-12T18:30' }] } };
+
+  it('isPlainYes: agreeing words, no refusal, no day or time of its own', () => {
+    const day = '2026-11-12';
+    for (const yes of ['Confirmo', 'Francisco estoy de acuerdo\n\nSaludos', 'Sí, perfecto, allí estaré.', 'Ok, see you then', 'Perfect, that works', 'Claro, no hay problema']) {
+      expect([yes, isPlainYes(yes, day)]).toEqual([yes, true]);
+    }
+    for (const no of ['Gracias', 'No puedo, lo siento', 'Unfortunately I cannot make it', 'Ok, but Tuesday is better', 'Perfecto, pero mejor a las 7', 'Si puedes, llámame', 'Thanks!']) {
+      expect([no, isPlainYes(no, day)]).toEqual([no, false]);
+    }
+    // only the new text counts, not what it quotes
+    expect(isPlainYes('Confirmo\n\nEl mié, 2 dic escribió:\n> el martes a las 10', day)).toBe(true);
+  });
+
+  it.each([
+    ['Confirmo', 'nothing_to_do'],
+    ['Francisco estoy de acuerdo\n\nSaludos', 'goal_reached'],
+  ])('"%s" read as %s books the proposed time and confirms it', async (said, intent) => {
+    const ctx = await activeMatter({ autoSchedule: true }, atSix);
+    expect((await matter(ctx))!.offeredSlots).toEqual([SIX]);
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const id = await reply(ctx, said);
+    await read(ctx, id, assess({ intent }));
+    const doc = (await matter(ctx))!;
+    expect(doc.booking).toMatchObject({ start: SIX.start, end: SIX.end, by: 'auto' });
+    expect(doc.status).toBe('active');
+    expect(ctx.sender.sent.at(-1)!.text).toContain('The meeting is confirmed');
+  });
+
+  it('"Gracias", a refusal, or a yes with nothing proposed books nothing', async () => {
+    for (const said of ['Gracias', 'No puedo, lo siento']) {
+      const ctx = await activeMatter({ autoSchedule: true }, atSix);
+      ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+      const id = await reply(ctx, said);
+      await read(ctx, id, assess({ intent: 'nothing_to_do' }));
+      expect((await matter(ctx))!.booking).toBeNull();
+    }
+    const open = await activeMatter({ autoSchedule: true });
+    open.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    const id = await reply(open, 'Confirmo');
+    await read(open, id, assess({ intent: 'nothing_to_do' }));
+    expect((await matter(open))!.booking).toBeNull();
   });
 });

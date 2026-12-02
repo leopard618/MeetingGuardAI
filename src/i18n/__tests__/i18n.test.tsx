@@ -176,8 +176,8 @@ describe('preferences sync', () => {
 describe('M12 languages', () => {
   it('shows the en/es-only executive assistant (matters) in English to a Portuguese user', async () => {
     await setLanguage('pt');
-    expect(t('matters:row.title')).toBe('Hand over a matter');
-    expect(t('matters:row.title', { lng: 'es' })).not.toBe('Hand over a matter');
+    expect(t('matters:row.title')).toBe('Your requests');
+    expect(t('matters:row.title', { lng: 'es' })).not.toBe('Your requests');
   });
 
   it('uses the _one form for 0 in French', () => {
