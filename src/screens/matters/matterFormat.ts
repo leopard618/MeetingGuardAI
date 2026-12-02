@@ -61,9 +61,21 @@ export const TIMELINE_TYPES = [
 /** Events whose detail is meant for people (names, a time); the others carry internal categories. */
 const READABLE_DETAIL = new Set(['email_sent', 'email_received', 'email_bounced', 'meeting_booked', 'meeting_moved', 'reply_sent', 'follow_up_sent', 'email_unconfirmed']);
 
+/** What a read reply meant (the server's read outcome), so the line says the result, not only "Reply read". */
+const REPLY_RESULTS = new Set(['picks_time', 'asks_for_times', 'nothing_to_do', 'answer_within_mandate', 'goal_reached', 'asks_to_stop']);
+/** Read outcomes that end on a card for the owner. */
+const REPLY_NEEDS_YOU = new Set(['outside_mandate', 'unclear', 'unparsed']);
+/** Why a reply was kept without acting on it. */
+const NOT_ACTED_REASONS = new Set(['owner', 'auto_reply', 'not_active']);
+
 export function timelineKey(event: MatterEventView): string {
   // A4 part 2: a send refused because the owner's mailbox is not connected (or no longer allows it)
   if (event.type === 'email_failed' && event.detail === 'mailbox') return 'matters:timeline.type.email_failed_mailbox';
+  if (event.type === 'reply_read') {
+    if (REPLY_RESULTS.has(event.detail)) return `matters:timeline.reply.${event.detail}`;
+    if (REPLY_NEEDS_YOU.has(event.detail)) return 'matters:timeline.reply.needs_you';
+  }
+  if (event.type === 'reply_not_acted_on' && NOT_ACTED_REASONS.has(event.detail)) return `matters:timeline.notActed.${event.detail}`;
   return (TIMELINE_TYPES as readonly string[]).includes(event.type) ? `matters:timeline.type.${event.type}` : 'matters:timeline.type.other';
 }
 

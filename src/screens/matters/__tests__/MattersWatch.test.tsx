@@ -1,5 +1,6 @@
 /**
- * A4 part 2, "Watch this thread" on the matters screen: the forwarded emails waiting, how to
+ * A4 part 2, "Watch this thread", now "Forward an email" in the assistant settings (client feedback
+ * of December 1: the main screen keeps one box and the lists): the forwarded emails waiting, how to
  * forward one, a draft from one (their email shown above it), removing one (asks first). And the
  * service calls.
  */
@@ -8,7 +9,7 @@ import { Alert } from 'react-native';
 import { PaperProvider } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
 
-import { CALLABLES } from '../../../core/aiContract';
+import { CALLABLES, DEFAULT_MATTER_PREFS, MATTER_CONSENT_VERSION } from '../../../core/aiContract';
 import { I18nProvider, i18n } from '../../../i18n';
 import { createMatterService, type MatterTransport } from '../../../services/matters/matterService';
 import { MattersScreen } from '../MattersScreen';
@@ -18,6 +19,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 jest.mock('expo-speech', () => ({ speak: jest.fn(), stop: jest.fn() }));
 jest.mock('firebase/functions', () => ({ httpsCallable: jest.fn() }));
 jest.mock('../../../config/firebase', () => ({ functions: null, isFirebaseReady: false }));
@@ -30,6 +40,8 @@ const mockService = {
   watchList: jest.fn(),
   watchDraft: jest.fn(),
   watchDismiss: jest.fn(),
+  settings: jest.fn(),
+  digest: jest.fn(),
 };
 jest.mock('../../../services/matters', () => ({
   matterService: new Proxy(
@@ -63,6 +75,7 @@ const DRAFT = {
   forwarded: { fromName: 'Carlos Ruiz', fromEmail: 'carlos@example.com', subject: 'Proposal for Q1', text: 'Hi Ana,\n\nHere is the proposal for Q1.' },
 };
 
+/** The forwarding section lives in the settings: the screen opens them (the gear). */
 async function renderScreen(): Promise<void> {
   await render(
     <I18nProvider>
@@ -71,6 +84,9 @@ async function renderScreen(): Promise<void> {
       </PaperProvider>
     </I18nProvider>,
   );
+  await act(async () => {
+    fireEvent.press(screen.getByTestId('matters-settings-open'));
+  });
 }
 
 async function press(testID: string): Promise<void> {
@@ -85,13 +101,20 @@ beforeEach(async () => {
   mockService.usage.mockResolvedValue(null);
   mockService.mailboxStatus.mockResolvedValue({ available: true, connected: true, address: ADDRESS });
   mockService.watchList.mockResolvedValue(WAITING);
+  mockService.settings.mockResolvedValue({
+    prefs: DEFAULT_MATTER_PREFS,
+    consent: { version: MATTER_CONSENT_VERSION, at: '2026-11-25T10:00:00.000Z' },
+    consentVersion: MATTER_CONSENT_VERSION,
+    address: ASSISTANT,
+  });
+  mockService.digest.mockRejectedValue(new Error('no digest'));
   await i18n.changeLanguage('en');
 });
 
 describe('Watch a thread', () => {
   it('says where to forward and lists the emails waiting', async () => {
     await renderScreen();
-    expect(screen.getByText('Watch a thread')).toBeTruthy();
+    expect(screen.getByText('Forward an email')).toBeTruthy();
     expect(
       screen.getByText(`Forward an email from your Outlook to ${ASSISTANT} and it shows here. Tap it and the assistant drafts a reply for you to check. Nothing is sent until you confirm.`),
     ).toBeTruthy();
@@ -107,6 +130,9 @@ describe('Watch a thread', () => {
     expect(screen.getByText('Their email')).toBeTruthy();
     expect(screen.getByText('From: Carlos Ruiz <carlos@example.com>')).toBeTruthy();
     expect(screen.getByText('Hi Ana,\n\nHere is the proposal for Q1.')).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('matters-email-toggle'));
+    });
     expect(screen.getByText('Subject: Re: Proposal for Q1')).toBeTruthy();
     expect(screen.getByTestId('matters-confirm')).toBeTruthy();
   });
@@ -157,7 +183,7 @@ describe('Watch a thread', () => {
   it('in Spanish', async () => {
     await i18n.changeLanguage('es');
     await renderScreen();
-    expect(screen.getByText('Seguir una conversación')).toBeTruthy();
+    expect(screen.getByText('Reenviar un correo')).toBeTruthy();
   });
 });
 

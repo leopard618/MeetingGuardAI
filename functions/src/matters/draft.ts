@@ -42,7 +42,7 @@ import {
   type Mandate,
 } from './model';
 import { spokenAddresses } from './spoken';
-import { QUESTIONS, formatDay, formatInstant, replySubject, senderName } from './text';
+import { QUESTIONS, formatDay, formatInstant, localDates, replySubject, senderName } from './text';
 
 export const PROPOSE_TOOL = 'propose_matter';
 
@@ -88,7 +88,7 @@ export const PROPOSE_MATTER_TOOL: ToolDefinition = {
               start: str('Local date and time in the user\'s time zone, YYYY-MM-DDTHH:MM, with NO UTC offset.'),
               end: str('Local date and time in the user\'s time zone, YYYY-MM-DDTHH:MM, with NO UTC offset, after start.'),
             }),
-            'Only days and hours the user explicitly said they are available; empty when they did not say. "Next week" alone is not a time range: leave it empty.',
+            'Only days and hours the user explicitly said they are available; empty when they did not say. "Next week" alone is not a time range: leave it empty. One exact meeting time ("today at 6 pm") is one window from that time to that time plus duration_minutes.',
           ),
         },
         'The meeting the assistant may set up.',
@@ -293,6 +293,10 @@ export function firstSubject(subject: string, title: string): string {
 }
 
 export function humanizeDates(text: string, language: Language): string {
+  return localDates(humanizeMachineDates(text, language), language);
+}
+
+function humanizeMachineDates(text: string, language: Language): string {
   return text.replace(MACHINE_DATE, (whole, y: string, m: string, d: string, hh?: string, mm?: string) => {
     const ms = Date.UTC(Number(y), Number(m) - 1, Number(d), hh ? Number(hh) : 12, mm ? Number(mm) : 0);
     const date = new Date(ms);
@@ -430,10 +434,13 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
   }
 
   const endLimit = Date.parse(endsAt);
+  const duration = Math.min(MATTER_LIMITS.meetingMinutesMax, Math.max(MATTER_LIMITS.meetingMinutesMin, p.meeting.duration_minutes ?? ctx.defaults?.meetingMinutes ?? 30));
   const windows = p.meeting.windows
     .map((w) => {
       const start = resolveLocalDateTime(w.start, ctx.timeZone)?.getTime() ?? NaN;
-      const end = Math.min(resolveLocalDateTime(w.end, ctx.timeZone)?.getTime() ?? NaN, endLimit);
+      const said = resolveLocalDateTime(w.end, ctx.timeZone)?.getTime() ?? NaN;
+      // one moment ("today at 6 pm" as 18:00 to 18:00) is that start time, for the meeting's length
+      const end = Math.min(said === start ? start + duration * 60_000 : said, endLimit);
       // a whole day ("today": 00:00 to the end of the day) keeps its start, so it stays a whole day
       // and only working hours are offered (moved to now it would allow any hour, like 5:00); the
       // search never offers a time before now anyway
@@ -448,7 +455,6 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
   if (p.meeting.needed && p.meeting.windows.length > 0 && windows.length === 0) {
     return { title, mandate: null, firstEmail: null, questions: [QUESTIONS.windowsOutside(ctx.language)] };
   }
-  const duration = Math.min(MATTER_LIMITS.meetingMinutesMax, Math.max(MATTER_LIMITS.meetingMinutesMin, p.meeting.duration_minutes ?? ctx.defaults?.meetingMinutes ?? 30));
 
   const candidate = {
     contacts,

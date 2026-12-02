@@ -17,6 +17,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 jest.mock('expo-speech', () => ({ speak: jest.fn(), stop: jest.fn() }));
 
 const mockVoice = { status: 'idle' as 'idle' | 'listening', toggle: jest.fn() };
@@ -125,6 +134,8 @@ describe('Move the meeting', () => {
     mockService.readNewTime.mockResolvedValue({ matterId: 'm1', slot: NEW_SLOT, free: true, moved: false, id: null, question: null });
     mockService.moveMeeting.mockResolvedValue({ matterId: 'm1', slot: NEW_SLOT, free: true, moved: true, id: 'c3', question: null });
     await openPage();
+    const reads = mockService.getPage.mock.calls.length;
+    await press('matters-page-quick-move');
     await type('matters-move-input', 'Friday at 4 pm');
     await press('matters-move-check');
     expect(mockService.readNewTime).toHaveBeenCalledWith('m1', 'Friday at 4 pm');
@@ -133,13 +144,14 @@ describe('Move the meeting', () => {
     expect(mockService.moveMeeting).not.toHaveBeenCalled();
     await press('matters-move-apply');
     expect(mockService.moveMeeting).toHaveBeenCalledWith('m1', NEW_SLOT.start);
-    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Meeting moved. The email that tells them is under "Waiting for you": check it and tap Send.' });
-    expect(mockService.getPage).toHaveBeenCalledTimes(2); // the page reloads with the new card
+    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Meeting moved. The email that tells them is under "Needs you": check it and tap Send.' });
+    expect(mockService.getPage).toHaveBeenCalledTimes(reads + 1); // the page reloads with the new card
   });
 
   it('says when the time is taken, and shows the question when no time was read', async () => {
     mockService.readNewTime.mockResolvedValueOnce({ matterId: 'm1', slot: NEW_SLOT, free: false, moved: false, id: null, question: null });
     await openPage();
+    await press('matters-page-quick-move');
     await type('matters-move-input', 'at 4 pm');
     await press('matters-move-check');
     expect(screen.getByTestId('matters-move-free')).toHaveTextContent('You already have something else at this time.');
@@ -153,6 +165,8 @@ describe('Move the meeting', () => {
   it('is not offered without a booked meeting', async () => {
     mockService.getPage.mockResolvedValue({ ...PAGE, matter: { ...ITEM, meeting: null } });
     await openPage();
+    expect(screen.queryByTestId('matters-page-quick-move')).toBeNull();
+    await press('matters-page-quick-write');
     expect(screen.queryByTestId('matters-move')).toBeNull();
     expect(screen.getByTestId('matters-contact')).toBeTruthy();
   });
@@ -162,17 +176,19 @@ describe('Write to them', () => {
   it('turns the owner\u2019s words into an email card to check and send', async () => {
     mockService.message.mockResolvedValue({ matterId: 'm1', id: 'c4', question: null });
     await openPage();
+    await press('matters-page-quick-write');
     expect(screen.getAllByText('What should I tell Carlos Ruiz?').length).toBeGreaterThan(0);
     await type('matters-contact-input', 'I am running 10 minutes late');
     await press('matters-contact-write');
     expect(mockService.message).toHaveBeenCalledWith('m1', 'I am running 10 minutes late');
-    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'The email is ready under "Waiting for you". Check it and tap Send.' });
+    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'The email is ready under "Needs you". Check it and tap Send.' });
     expect(mockService.decide).not.toHaveBeenCalled();
   });
 
   it('shows the assistant\u2019s question when the words do not say what to tell them', async () => {
     mockService.message.mockResolvedValue({ matterId: 'm1', id: null, question: 'What should I tell Carlos?' });
     await openPage();
+    await press('matters-page-quick-write');
     await type('matters-contact-input', 'Carlos');
     await press('matters-contact-write');
     expect(screen.getByTestId('matters-contact-note')).toHaveTextContent('What should I tell Carlos?');
@@ -185,8 +201,8 @@ describe('Ask or change something (A3 feedback intents)', () => {
     mockService.readNewTime.mockResolvedValue({ matterId: 'm1', slot: NEW_SLOT, free: true, moved: false, id: null, question: null });
     mockService.moveMeeting.mockResolvedValue({ matterId: 'm1', slot: NEW_SLOT, free: true, moved: true, id: 'c3', question: null });
     await renderScreen();
-    await type('matters-ask-input', 'Move the Carlos meeting to Friday at 4 pm');
-    await press('matters-ask-send');
+    await type('matters-request', 'Move the Carlos meeting to Friday at 4 pm');
+    await press('matters-prepare');
     expect(screen.getByTestId('matters-ask-yes')).toHaveTextContent('Show me the new time');
     await press('matters-ask-yes');
     expect(mockService.readNewTime).toHaveBeenCalledWith('m1', 'Move the Carlos meeting to Friday at 4 pm');
@@ -199,8 +215,8 @@ describe('Ask or change something (A3 feedback intents)', () => {
     mockService.ask.mockResolvedValue({ intent: 'message', matterId: 'm1', title: 'Proposal from Carlos', answer: 'I will write the email.' });
     mockService.message.mockResolvedValue({ matterId: 'm1', id: 'c4', question: null });
     await renderScreen();
-    await type('matters-ask-input', 'Tell Carlos I am late');
-    await press('matters-ask-send');
+    await type('matters-request', 'Tell Carlos I am late');
+    await press('matters-prepare');
     await press('matters-ask-yes');
     expect(mockService.message).toHaveBeenCalledWith('m1', 'Tell Carlos I am late');
   });
@@ -211,8 +227,8 @@ describe('Ask or change something (A3 feedback intents)', () => {
     mockService.confirmChange.mockResolvedValue({ matterId: 'm1', status: 'active', title: 'Proposal from Carlos', readBack: 'Until: Wed, Dec 2.', questions: [], firstEmail: null, draftHash: null, letThemKnow: true });
     mockService.message.mockResolvedValue({ matterId: 'm1', id: 'c5', question: null });
     await renderScreen();
-    await type('matters-ask-input', 'Move the deadline to Wednesday December 2');
-    await press('matters-ask-send');
+    await type('matters-request', 'Move the deadline to Wednesday December 2');
+    await press('matters-prepare');
     await press('matters-ask-yes');
     await press('matters-ask-change-confirm');
     expect(screen.getByTestId('matters-ask-let-them-know')).toBeTruthy();
@@ -226,8 +242,8 @@ describe('Ask or change something (A3 feedback intents)', () => {
     mockService.change.mockResolvedValue({ matterId: 'm1', status: 'active', title: 'Proposal from Carlos', readBack: 'Follow-up every 3 days.', questions: [], firstEmail: null, draftHash: HASH });
     mockService.confirmChange.mockResolvedValue({ matterId: 'm1', status: 'active', title: 'Proposal from Carlos', readBack: 'Follow-up every 3 days.', questions: [], firstEmail: null, draftHash: null, letThemKnow: false });
     await renderScreen();
-    await type('matters-ask-input', 'Follow up every 3 days');
-    await press('matters-ask-send');
+    await type('matters-request', 'Follow up every 3 days');
+    await press('matters-prepare');
     await press('matters-ask-yes');
     await press('matters-ask-change-confirm');
     expect(screen.queryByTestId('matters-ask-let-them-know')).toBeNull();

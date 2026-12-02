@@ -22,6 +22,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 jest.mock('expo-speech', () => ({ speak: jest.fn(), stop: jest.fn() }));
 jest.mock('firebase/functions', () => ({ httpsCallable: jest.fn() }));
 jest.mock('../../../config/firebase', () => ({ functions: null, isFirebaseReady: false, auth: null }));
@@ -177,14 +186,16 @@ describe('the consent before first use', () => {
   });
 });
 
-describe('Today (the morning digest)', () => {
-  it('shows the sections, reads it aloud, and feeds the notifications', async () => {
+describe('the daily summary (the morning digest)', () => {
+  it('lives in the settings: shows the sections, reads it aloud, and feeds the notifications', async () => {
     mockService.digest.mockResolvedValue(DIGEST);
     await renderScreen();
+    // the main screen keeps one box and the lists
+    expect(screen.queryByTestId('matters-digest')).toBeNull();
+    await press('matters-settings-open');
+    expect(screen.getByText('Daily summary')).toBeTruthy();
     expect(screen.getByText('Needs you today')).toBeTruthy();
     expect(screen.getByText('2 cards wait for your decision.')).toBeTruthy();
-    // the header says what needs the owner
-    expect(screen.getByText('2 things need you')).toBeTruthy();
     expect(screen.getByText('Meetings it arranged')).toBeTruthy();
     expect(screen.queryByTestId('matters-digest-followUps')).toBeNull();
     expect(mockService.digest).toHaveBeenCalledWith('en', 'Europe/Madrid');
@@ -194,7 +205,7 @@ describe('Today (the morning digest)', () => {
     expect(text.title('Proposal from Carlos')).toBe('Briefing: Proposal from Carlos');
     await press('matters-digest-read');
     expect(Speech.speak).toHaveBeenCalledWith(DIGEST.spoken, expect.anything());
-    // a line opens its matter
+    // a line opens its request
     await press('matters-digest-needsYou-0');
     expect(screen.getByTestId('matters-page')).toBeTruthy();
   });
@@ -248,20 +259,20 @@ describe('Assistant settings', () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     await renderScreen();
     await press('matters-settings-open');
-    expect(screen.getByText('Also change my 2 running matters')).toBeTruthy();
+    expect(screen.getByText('Also change my 2 running requests')).toBeTruthy();
     await press('matters-settings-max-minus');
     await act(async () => {
       fireEvent(screen.getByTestId('matters-settings-apply-open'), 'valueChange', true);
     });
     await press('matters-settings-save');
-    expect(alert).toHaveBeenCalledWith('Change your running matters?', expect.stringContaining('your 2 running matters'), expect.anything());
+    expect(alert).toHaveBeenCalledWith('Change your running requests?', expect.stringContaining('your 2 running requests'), expect.anything());
     expect(mockService.saveSettings).not.toHaveBeenCalled();
     const buttons = alert.mock.calls[0]![2] as AlertButton[];
     await act(async () => {
       buttons.find((b) => b.text === 'Save and change')!.onPress!();
     });
     expect(mockService.saveSettings).toHaveBeenCalledWith({ ...DEFAULT_MATTER_PREFS, followUpMaxCount: 2 }, 'Europe/Madrid', true);
-    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Settings saved. 2 running matters changed.' });
+    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Settings saved. 2 running requests changed.' });
     alert.mockRestore();
   });
 
@@ -364,9 +375,10 @@ describe('the matter page (A5)', () => {
   it('a first email that did not go out: try again with its hash; the address to forward to', async () => {
     mockService.confirm.mockResolvedValue({ matterId: 'm1', status: 'active', outcome: 'sent' });
     await renderScreen({ route: { params: { matterId: 'm1' } } });
-    expect(screen.getByText('The first email was not sent. You can try again, or cancel the matter.')).toBeTruthy();
-    // client feedback: the matter's own address stays out of sight until asked for, then one tap copies it
+    expect(screen.getByText('The first email was not sent. You can try again, or cancel the request.')).toBeTruthy();
+    // client feedback: the request's own address stays out of sight until asked for, then one tap copies it
     expect(screen.queryByText(PAGE.address)).toBeNull();
+    await press('matters-history-toggle');
     await press('matters-page-add-email-open');
     expect(screen.getByText(PAGE.address)).toBeTruthy();
     expect(screen.getByText('Forward the email to this address. The assistant prepares a reply for you to approve.')).toBeTruthy();
@@ -435,7 +447,11 @@ describe('voice adds to what was typed (client feedback)', () => {
     await renderScreen({ route: { params: { matterId: 'm1' } } });
     expect(screen.getByText('Book this meeting?')).toBeTruthy();
     expect(screen.getByText('You confirmed this time in your email. Book it with one tap, and I let them know.')).toBeTruthy();
-    expect(screen.getByTestId('matters-card-approve-o1')).toHaveTextContent('Book this time');
+    // the decision sits in the status box: Book, Other time, No
+    expect(screen.getByTestId('matters-page-box-book')).toHaveTextContent(/Book$/);
+    expect(screen.getByTestId('matters-page-box-other')).toBeTruthy();
+    expect(screen.getByTestId('matters-page-box-no')).toBeTruthy();
+    expect(screen.queryByTestId('matters-card-approve-o1')).toBeNull();
   });
 });
 

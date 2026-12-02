@@ -19,6 +19,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 jest.mock('expo-speech', () => ({ speak: jest.fn(), stop: jest.fn() }));
 jest.mock('firebase/functions', () => ({ httpsCallable: jest.fn() }));
 jest.mock('../../../config/firebase', () => ({ functions: null, isFirebaseReady: false }));
@@ -146,7 +155,7 @@ describe('Connect your mailbox', () => {
     await press('matters-mailbox-disconnect');
     expect(alert).toHaveBeenCalledWith(
       'Disconnect your mailbox?',
-      'The assistant stops sending from it at once. Matters that send from it will not send until you connect it again.',
+      'The assistant stops sending from it at once. Requests that send from it will not send until you connect it again.',
       expect.any(Array),
     );
     const buttons = alert.mock.calls[0]![2] as { text: string; style?: string; onPress?: () => void }[];
@@ -182,6 +191,7 @@ describe('Send from my mailbox', () => {
       fireEvent.changeText(screen.getByTestId('matters-request'), 'Ask Carlos for the proposal');
     });
     await press('matters-prepare');
+    await press('matters-email-toggle');
     expect(screen.getByText(`From: ${ADDRESS}`)).toBeTruthy();
     expect(screen.getByTestId('matters-send-from').props.value).toBe(true);
     await act(async () => {

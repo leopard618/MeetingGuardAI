@@ -19,6 +19,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 jest.mock('expo-speech', () => ({ speak: jest.fn(), stop: jest.fn() }));
 jest.mock('firebase/functions', () => ({ httpsCallable: jest.fn() }));
 jest.mock('../../../config/firebase', () => ({ functions: null, isFirebaseReady: false }));
@@ -90,14 +99,15 @@ beforeEach(async () => {
   await i18n.changeLanguage('en');
 });
 
-describe('Delete this matter', () => {
+describe('Delete this request', () => {
   it('asks first; "Keep it" changes nothing, "Delete" removes it and goes back to the list', async () => {
     const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
     mockService.remove.mockResolvedValue({ matterId: 'm1', deleted: true });
     await renderScreen();
     await press('matters-open-m1');
+    await press('matters-history-toggle');
     await press('matters-page-delete');
-    expect(alert).toHaveBeenCalledWith('Delete this matter?', 'Its emails and history are removed for good. The meeting and tasks it added stay in your agenda.', expect.any(Array));
+    expect(alert).toHaveBeenCalledWith('Delete this request?', 'Its emails and history are removed for good. The meeting and tasks it added stay in your agenda.', expect.any(Array));
     const buttons = alert.mock.calls[0]![2] as { text: string; style?: string; onPress?: () => void }[];
     expect(buttons.map((b) => [b.text, b.style])).toEqual([
       ['Keep it', 'cancel'],
@@ -108,7 +118,7 @@ describe('Delete this matter', () => {
       buttons[1]!.onPress!();
     });
     expect(mockService.remove).toHaveBeenCalledWith('m1');
-    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Matter deleted.' });
+    expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Request deleted.' });
     // back on the list
     expect(screen.getByTestId('matters-request')).toBeTruthy();
     alert.mockRestore();
@@ -119,6 +129,7 @@ describe('Delete this matter', () => {
     mockService.remove.mockRejectedValue(new AppError('upstream_error', 'x'));
     await renderScreen();
     await press('matters-open-m1');
+    await press('matters-history-toggle');
     await press('matters-page-delete');
     const buttons = alert.mock.calls[0]![2] as { onPress?: () => void }[];
     await act(async () => {
@@ -137,9 +148,10 @@ describe('Delete this matter', () => {
 });
 
 describe('the usage meter', () => {
-  it('shows this month\u2019s matters and emails; nothing when it cannot be read', async () => {
+  it('the monthly counts live in the settings: the main screen stays clean', async () => {
     await renderScreen();
-    expect(screen.getByTestId('matters-usage')).toHaveTextContent('This month: 3 of 10 matters, 12 of 100 emails.');
+    expect(screen.queryByTestId('matters-usage')).toBeNull();
+    expect(screen.queryByText(/This month/)).toBeNull();
     expect(screen.queryByTestId('matters-usage-cap')).toBeNull();
   });
 
@@ -153,13 +165,15 @@ describe('the usage meter', () => {
   it('shows nothing when the meter cannot be read', async () => {
     mockService.usage.mockRejectedValue(new AppError('not_configured', 'off'));
     await renderScreen();
-    expect(screen.queryByTestId('matters-usage')).toBeNull();
+    expect(screen.queryByTestId('matters-usage-cap')).toBeNull();
   });
 
   it('is in Spanish too', async () => {
+    mockService.usage.mockResolvedValue({ ...USAGE, today: { ...USAGE.today, capReached: true } });
     await i18n.changeLanguage('es');
     await renderScreen();
-    expect(screen.getByTestId('matters-usage')).toHaveTextContent('Este mes: 3 de 10 asuntos, 12 de 100 correos.');
+    expect(screen.getByTestId('matters-usage-cap')).toBeTruthy();
+    expect(i18n.t('matters:usage.month', { matters: 3, mattersLimit: 10, emails: 12, emailsLimit: 100 })).toBe('Este mes: 3 de 10 encargos, 12 de 100 correos.');
   });
 });
 

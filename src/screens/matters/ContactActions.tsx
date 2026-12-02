@@ -35,11 +35,17 @@ export interface ContactActionsProps {
   meeting: MatterSlot | null;
   /** A card was added or the meeting moved: reload the page. */
   onChanged(): void;
+  /** The simple request page opens one of the two at a time; absent: both. */
+  only?: 'move' | 'write';
+  /** "Other time": the words to start from (the owner can change them). */
+  initialWords?: string;
+  /** The email card was written (after onChanged). */
+  onWritten?(): void;
 }
 
 type Busy = 'check' | 'move' | 'write' | null;
 
-export function ContactActions({ matterId, contacts, meeting, onChanged }: ContactActionsProps): ReactElement {
+export function ContactActions({ matterId, contacts, meeting, onChanged, only, initialWords = '', onWritten }: ContactActionsProps): ReactElement {
   const t = useT();
   const { language: appLanguage } = useLanguage();
   const language = toBaseLanguage(appLanguage);
@@ -47,7 +53,7 @@ export function ContactActions({ matterId, contacts, meeting, onChanged }: Conta
   const [when, setWhen] = useState('');
   const [proposed, setProposed] = useState<{ slot: MatterSlot; free: boolean } | null>(null);
   const [moveNote, setMoveNote] = useState<string | null>(null);
-  const [words, setWords] = useState('');
+  const [words, setWords] = useState(initialWords);
   const [writeNote, setWriteNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const name = contacts[0] ?? t('matters:contact.someone');
@@ -97,11 +103,12 @@ export function ContactActions({ matterId, contacts, meeting, onChanged }: Conta
       setWriteNote(null);
       Toast.show({ type: 'success', text1: t('matters:contact.written') });
       onChanged();
+      onWritten?.();
     });
 
   return (
     <>
-      {meeting ? (
+      {meeting && only !== 'write' ? (
         <Section title={t('matters:move.title')} testID="matters-move">
           <TextInput
             mode="outlined"
@@ -146,28 +153,30 @@ export function ContactActions({ matterId, contacts, meeting, onChanged }: Conta
         </Section>
       ) : null}
 
-      <Section title={t('matters:contact.title')} testID="matters-contact">
-        <TextInput
-          mode="outlined"
-          label={t('matters:contact.label', { name })}
-          placeholder={t('matters:contact.placeholder')}
-          value={words}
-          onChangeText={setWords}
-          multiline
-          maxLength={1000}
-          testID="matters-contact-input"
-        />
-        <View style={styles.row}>
-          <MGButton style={styles.rowButton} onPress={() => void write()} loading={busy === 'write'} disabled={busy !== null || words.trim().length === 0} testID="matters-contact-write">
-            {t('matters:contact.write')}
-          </MGButton>
-        </View>
-        {writeNote ? (
-          <Text variant="bodyMedium" style={styles.line} testID="matters-contact-note">
-            {writeNote}
-          </Text>
-        ) : null}
-      </Section>
+      {only === 'move' ? null : (
+        <Section title={t('matters:contact.title')} testID="matters-contact">
+          <TextInput
+            mode="outlined"
+            label={t('matters:contact.label', { name })}
+            placeholder={t('matters:contact.placeholder')}
+            value={words}
+            onChangeText={setWords}
+            multiline
+            maxLength={1000}
+            testID="matters-contact-input"
+          />
+          <View style={styles.row}>
+            <MGButton style={styles.rowButton} onPress={() => void write()} loading={busy === 'write'} disabled={busy !== null || words.trim().length === 0} testID="matters-contact-write">
+              {t('matters:contact.write')}
+            </MGButton>
+          </View>
+          {writeNote ? (
+            <Text variant="bodyMedium" style={styles.line} testID="matters-contact-note">
+              {writeNote}
+            </Text>
+          ) : null}
+        </Section>
+      )}
     </>
   );
 }
