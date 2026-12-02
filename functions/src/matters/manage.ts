@@ -31,6 +31,7 @@ import { changeView, event, matterError, readable, requireCaller, requireSignedI
 import { prefsOf, requireConsent, scheduleDailySummary } from './settings';
 import { MATTER_LIMITS, changeHash, draftHash, mailboxOf, withModelCall, type MatterDoc, type PendingChange } from './model';
 import { nextActionAt } from './schedule';
+import { proposedSlots } from './scheduling';
 import { QUESTIONS, readBack } from './text';
 
 // ---------------------------------------------------------------------------------------------
@@ -180,7 +181,8 @@ async function confirmChange(caller: MatterCaller, matterId: string, hash: strin
       confirmedHash: draftHash(change.mandate, doc.firstEmail, doc.scheduling, mailboxOf(doc)),
       mandateVersion: doc.mandateVersion + 1,
       pendingChange: null,
-      offeredSlots: [],
+      // the exact time the changed plan proposes counts as offered (a plain yes books it)
+      offeredSlots: proposedSlots(change.mandate.meeting),
       updatedAt: nowIso,
     };
     return {
@@ -191,7 +193,7 @@ async function confirmChange(caller: MatterCaller, matterId: string, hash: strin
         confirmedHash: next.confirmedHash,
         mandateVersion: next.mandateVersion,
         pendingChange: null,
-        offeredSlots: [],
+        offeredSlots: next.offeredSlots,
         updatedAt: nowIso,
       },
       events: [event('mandate_changed', nowIso)],

@@ -39,6 +39,7 @@ import { computeDashboardSummary, computePeriodInsights, weekStartForLanguage, t
 import { capitalizeFirst } from '../shared/text';
 import { useFormatters } from '../shared/useFormatters';
 import { needsEmailVerification } from '../shared/VerifyEmailBanner';
+import { AssistantCard } from './AssistantCard';
 import { CARD_OVERLAP, DashboardHero } from './DashboardHero';
 import { DashboardTopBar } from './DashboardTopBar';
 import { displayKeyOf, displayWindowForDays, expandMeetingsForDisplay, type DisplayMeeting } from '../meetings/occurrences';
@@ -262,6 +263,7 @@ export function DashboardScreen({ navigation }: Props): ReactElement {
             onConnectCalendar={setup.calendarStepSnoozed ? openCalendarSync : null}
           />
         ) : null}
+        {showData ? <AssistantCard onOpen={(params) => navigation.navigate('Matters', params)} /> : null}
         {showData && setup.step && !meetingsEmpty ? (
           <SetupCard step={setup.step} placement="below" onOpenCalendarSync={openCalendarSync} onDismiss={setup.dismiss} />
         ) : null}

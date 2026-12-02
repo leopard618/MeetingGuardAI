@@ -45,12 +45,27 @@ export interface AskPanelProps {
   contactName?: string | undefined;
   /** A5: on a matter page opened from a briefing notification, the briefing starts at once. */
   autoBrief?: boolean;
+  /**
+   * The simple assistant screen: a question typed in its one box. Each new id asks it here (the
+   * answer, and any yes or no it needs, show in this panel).
+   */
+  incoming?: { id: number; text: string } | null;
+  /** The screen has its own box: only the answers show here. */
+  hideInput?: boolean;
+  /** Words that are a new request go straight to onNewMatter (drafting sends nothing: the check comes next). */
+  autoNewMatter?: boolean;
+  /** One assistant (client feedback): words that are not about the requests (intent other). */
+  onOther?(text: string): void;
+  /** A question that could not be asked (no consent, offline, a limit): the caller takes the words back. */
+  onFailed?(text: string): void;
+  /** The screen's box or the chat: an action on a running request also offers "No, it is a new request". */
+  offerNewRequest?: boolean;
   testID?: string;
 }
 
 type Busy = 'ask' | 'act' | 'confirmChange' | 'move' | 'letThemKnow' | 'brief' | null;
 
-export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBrief = false, testID = 'matters-ask' }: AskPanelProps): ReactElement {
+export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBrief = false, incoming = null, hideInput = false, autoNewMatter = false, onOther, onFailed, offerNewRequest = false, testID = 'matters-ask' }: AskPanelProps): ReactElement {
   const t = useT();
   const { language: appLanguage } = useLanguage();
   const language = toBaseLanguage(appLanguage); // M12: the executive assistant stays en/es
@@ -112,15 +127,29 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
         if (!isStreamUnavailable(caught)) throw caught;
         answer = await matterService.ask({ text: words, language, ...(matterId ? { matterId } : {}) });
       }
+      setQuestion('');
+      if (answer.intent === 'other') {
+        streaming?.cancel();
+        setReply(null);
+        if (onOther) onOther(words);
+        else setReply({ ...answer, answer: t('matters:simple.chat.other') });
+        return;
+      }
+      if (autoNewMatter && answer.intent === 'new_matter') {
+        streaming?.cancel();
+        setReply(null);
+        onNewMatter?.(words);
+        return;
+      }
       setReply(answer);
       setAsked(words);
-      setQuestion('');
       const toSay = isActionIntent(answer.intent) ? `${answer.answer} ${t('matters:voice.sayYes')}` : answer.answer;
       if (streaming) streaming.finish(toSay);
       else say(toSay, spoken);
     } catch (caught: unknown) {
       streaming?.cancel();
-      showError(caught);
+      if (onFailed) onFailed(words);
+      else showError(caught);
     } finally {
       setLive('');
       setBusy(null);
@@ -161,6 +190,17 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
     const start = (): void => {
       setAutoBriefed(true);
       void brief();
+    };
+    start();
+  });
+
+  // a question from the screen's one box: once per id
+  const [incomingSeen, setIncomingSeen] = useState<number | null>(null);
+  useEffect(() => {
+    if (!incoming || incoming.id === incomingSeen) return;
+    const start = (): void => {
+      setIncomingSeen(incoming.id);
+      void ask(incoming.text, false);
     };
     start();
   });
@@ -342,41 +382,45 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
   const action = reply && isActionIntent(reply.intent) ? reply.intent : null;
   return (
     <View testID={testID}>
-      <TextInput
-        mode="outlined"
-        label={t(matterId ? 'matters:ask.labelMatter' : 'matters:ask.label')}
-        placeholder={t('matters:ask.placeholder')}
-        value={question}
-        onChangeText={setQuestion}
-        multiline
-        maxLength={2000}
-        testID={`${testID}-input`}
-      />
-      <View style={styles.row}>
-        <MGButton
-          style={styles.rowButton}
-          onPress={() => void (change && !change.draftHash ? answerChange(question) : ask(question, false))}
-          loading={busy === 'ask'}
-          disabled={busy !== null || question.trim().length === 0}
-          testID={`${testID}-send`}
-        >
-          {t('matters:ask.send')}
-        </MGButton>
-        <MGButton variant="tonal" icon={voice.listening ? 'stop' : 'microphone'} style={styles.rowButton} onPress={voice.toggleMic} disabled={busy !== null} testID={`${testID}-mic`}>
-          {t(voice.listening ? 'matters:voice.stopListening' : 'matters:voice.speak')}
-        </MGButton>
-        {voice.speaking ? (
-          <MGButton variant="tonal" icon="volume-off" style={styles.rowButton} onPress={voice.stopSpeaking} testID={`${testID}-stop`}>
-            {t('matters:voice.stop')}
-          </MGButton>
-        ) : null}
-      </View>
-      <View style={styles.switchRow}>
-        <Text variant="bodySmall" style={muted}>
-          {t('matters:voice.natural')}
-        </Text>
-        <Switch value={natural} onValueChange={setNatural} testID={`${testID}-natural`} />
-      </View>
+      {hideInput ? null : (
+        <>
+          <TextInput
+            mode="outlined"
+            label={t(matterId ? 'matters:ask.labelMatter' : 'matters:ask.label')}
+            placeholder={t('matters:ask.placeholder')}
+            value={question}
+            onChangeText={setQuestion}
+            multiline
+            maxLength={2000}
+            testID={`${testID}-input`}
+          />
+          <View style={styles.row}>
+            <MGButton
+              style={styles.rowButton}
+              onPress={() => void (change && !change.draftHash ? answerChange(question) : ask(question, false))}
+              loading={busy === 'ask'}
+              disabled={busy !== null || question.trim().length === 0}
+              testID={`${testID}-send`}
+            >
+              {t('matters:ask.send')}
+            </MGButton>
+            <MGButton variant="tonal" icon={voice.listening ? 'stop' : 'microphone'} style={styles.rowButton} onPress={voice.toggleMic} disabled={busy !== null} testID={`${testID}-mic`}>
+              {t(voice.listening ? 'matters:voice.stopListening' : 'matters:voice.speak')}
+            </MGButton>
+            {voice.speaking ? (
+              <MGButton variant="tonal" icon="volume-off" style={styles.rowButton} onPress={voice.stopSpeaking} testID={`${testID}-stop`}>
+                {t('matters:voice.stop')}
+              </MGButton>
+            ) : null}
+          </View>
+          <View style={styles.switchRow}>
+            <Text variant="bodySmall" style={muted}>
+              {t('matters:voice.natural')}
+            </Text>
+            <Switch value={natural} onValueChange={setNatural} testID={`${testID}-natural`} />
+          </View>
+        </>
+      )}
 
       {matterId ? (
         <MGButton variant="tonal" icon="account-voice" style={styles.rowButton} onPress={() => void brief()} loading={busy === 'brief'} disabled={busy !== null} testID={`${testID}-brief`}>
@@ -401,6 +445,21 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
               <MGButton variant="tonal" style={styles.rowButton} onPress={() => setReply(null)} disabled={busy !== null} testID={`${testID}-no`}>
                 {t('matters:ask.notNow')}
               </MGButton>
+              {offerNewRequest && action !== 'new_matter' && onNewMatter ? (
+                <MGButton
+                  variant="ghost"
+                  style={styles.rowButton}
+                  onPress={() => {
+                    voice.stopSpeaking();
+                    setReply(null);
+                    onNewMatter(asked);
+                  }}
+                  disabled={busy !== null}
+                  testID={`${testID}-new-instead`}
+                >
+                  {t('matters:simple.newInstead')}
+                </MGButton>
+              ) : null}
             </View>
           ) : null}
         </View>

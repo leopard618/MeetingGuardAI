@@ -11,6 +11,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 
 const HASH = 'a'.repeat(64);
 const QUESTIONS = {
@@ -135,6 +144,7 @@ describe('MattersScreen', () => {
     await act(async () => {
       fireEvent.changeText(screen.getByTestId('matters-request'), 'Ask Carlos for the proposal by Friday');
     });
+    expect(screen.getByTestId('matters-prepare')).toHaveTextContent(/Continue$/);
     await press('matters-prepare');
     expect(mockDraft).toHaveBeenCalledWith({ text: 'Ask Carlos for the proposal by Friday', source: 'text', language: 'en', timeZone: expect.any(String) });
     expect(screen.getByText('What is the email address of Carlos?')).toBeTruthy();
@@ -146,7 +156,16 @@ describe('MattersScreen', () => {
     });
     await press('matters-answer');
     expect(mockRevise).toHaveBeenCalledWith('m1', 'carlos@example.com');
+    // check and send: the short summary, the email folded, every detail one tap away
+    expect(screen.getByTestId('matters-check-to')).toHaveTextContent(/Carlos Ruiz/);
+    // client feedback: the address is shown before confirming, and the button says what it does
+    expect(screen.getByTestId('matters-check-to')).toHaveTextContent(/carlos@example\.com/);
+    expect(screen.getByTestId('matters-confirm')).toHaveTextContent(/Confirm and send$/);
+    expect(screen.queryByText(COMPLETE.readBack)).toBeNull();
+    expect(screen.queryByText('To: carlos@example.com')).toBeNull();
+    await press('matters-details-toggle');
     expect(screen.getByText(COMPLETE.readBack)).toBeTruthy();
+    await press('matters-email-toggle');
     expect(screen.getByText('To: carlos@example.com')).toBeTruthy();
     expect(screen.getByText('Copy: ana@example.com')).toBeTruthy();
     expect(screen.getByText('Subject: Updated proposal')).toBeTruthy();
@@ -238,20 +257,24 @@ describe('MattersScreen', () => {
     expect(screen.getByTestId('matters-sent')).toBeTruthy();
   });
 
-  it('can still cancel the matter after the first email went out', async () => {
+  it('says whom it was sent to, and the request can still be cancelled from its page', async () => {
     mockDraft.mockResolvedValueOnce(COMPLETE);
     mockConfirm.mockResolvedValueOnce({ matterId: 'm1', status: 'active', outcome: 'sent' });
     mockCancel.mockResolvedValueOnce({ matterId: 'm1', status: 'cancelled' });
+    mockGetPage.mockResolvedValue({ ...PAGE, approvals: [], proposals: [], matter: { ...PAGE.matter, pendingApprovals: 0 } });
     await renderScreen();
     await act(async () => {
       fireEvent.changeText(screen.getByTestId('matters-request'), 'Contact Carlos');
     });
     await press('matters-prepare');
     await press('matters-confirm');
-    await press('matters-cancel');
+    expect(screen.getByTestId('matters-sent')).toHaveTextContent(/Sent to Carlos/);
+    expect(screen.getByTestId('matters-sent')).toHaveTextContent(/I will let you know when they answer\./);
+    await press('matters-done-open');
+    expect(mockGetPage).toHaveBeenCalledWith('m1');
+    await press('matters-history-toggle');
+    await press('matters-page-cancel');
     expect(mockCancel).toHaveBeenCalledWith('m1');
-    expect(screen.getByTestId('matters-cancelled')).toBeTruthy();
-    expect(screen.queryByTestId('matters-cancel')).toBeNull();
   });
 
   it('cancels the matter', async () => {
@@ -290,8 +313,10 @@ describe('MattersScreen', () => {
     mockListOpen.mockResolvedValue([PAGE.matter]);
     mockGetPage.mockResolvedValue(PAGE);
     await renderScreen();
-    expect(screen.getByTestId('matters-open-list')).toBeTruthy();
-    expect(screen.getByText('2 things waiting for you')).toBeTruthy();
+    // one plain line, under "Needs you"
+    expect(screen.getByTestId('matters-needs-you')).toBeTruthy();
+    expect(screen.getByTestId('matters-open-m1-title')).toHaveTextContent('Reply to Carlos is ready');
+    expect(screen.getByTestId('matters-open-m1-text')).toHaveTextContent('Needs you: check it and tap Send');
     await press('matters-open-m1');
     expect(mockGetPage).toHaveBeenCalledWith('m1');
     expect(screen.getByText('Reply ready to send')).toBeTruthy();
@@ -313,13 +338,14 @@ describe('MattersScreen', () => {
       .mockResolvedValueOnce({ matterId: 'm1', id: PAGE.proposals[0]!.id, status: 'accepted', outcome: null, taskId: PAGE.proposals[0]!.id, matterStatus: 'active' });
     await renderScreen();
     await press('matters-open-m1');
+    const reads = mockGetPage.mock.calls.length;
     await press('matters-card-approve-c1');
     expect(mockDecide).toHaveBeenNthCalledWith(1, { matterId: 'm1', target: 'approval', id: 'c1', action: 'approve', draftHash: DRAFT_HASH });
     expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Reply sent.' });
     await press(`matters-proposal-accept-${PAGE.proposals[0]!.id}`);
     expect(mockDecide).toHaveBeenNthCalledWith(2, { matterId: 'm1', target: 'proposal', id: PAGE.proposals[0]!.id, action: 'accept', timeZone: expect.any(String) });
     expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Added to your tasks.' });
-    expect(mockGetPage).toHaveBeenCalledTimes(3); // reloaded after each decision
+    expect(mockGetPage).toHaveBeenCalledTimes(reads + 2); // reloaded after each decision
   });
 
   it('A2: declines a card without a hash, and goes back to the list', async () => {
@@ -331,11 +357,11 @@ describe('MattersScreen', () => {
     await press('matters-card-decline-c2');
     expect(mockDecide).toHaveBeenCalledWith({ matterId: 'm1', target: 'approval', id: 'c2', action: 'decline' });
     await press('matters-back');
-    expect(screen.getByTestId('matters-open-list')).toBeTruthy();
+    expect(screen.getByTestId('matters-needs-you')).toBeTruthy();
   });
 
   it('A2: a page that cannot be loaded says so and offers to try again (never "no longer available")', async () => {
-    mockListOpen.mockResolvedValue([PAGE.matter]);
+    mockListOpen.mockResolvedValue([{ ...PAGE.matter, pendingApprovals: 0 }]);
     mockGetPage.mockRejectedValueOnce(new AppError('permission_denied', 'denied')).mockResolvedValueOnce(PAGE);
     await renderScreen();
     await press('matters-open-m1');

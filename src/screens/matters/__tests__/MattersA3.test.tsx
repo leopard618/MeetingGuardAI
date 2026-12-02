@@ -12,6 +12,15 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'Europe/Madrid', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the owner's records (Firestore): nothing by default
+const mockReadRecord = jest.fn((..._args: unknown[]): Promise<unknown> => Promise.resolve(null));
+const mockListMessages = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+const mockListFinished = jest.fn((..._args: unknown[]): Promise<unknown[]> => Promise.resolve([]));
+jest.mock('../../../services/matters/matterRecords', () => ({
+  readMatterRecord: (...args: unknown[]) => mockReadRecord(...args),
+  listMatterMessages: (...args: unknown[]) => mockListMessages(...args),
+  listFinishedMatters: (...args: unknown[]) => mockListFinished(...args),
+}));
 
 const mockService = {
   draft: jest.fn(),
@@ -118,33 +127,40 @@ beforeEach(async () => {
 });
 
 describe('matter page (A3)', () => {
-  it('shows the booked meeting, the proposed time, the timeline and the cost', async () => {
+  it('shows the booked meeting, the proposed time and the timeline, never the cost', async () => {
     await renderScreen();
     await press('matters-open-m1');
     expect(screen.getByTestId('matters-page-meeting')).toBeTruthy();
-    expect(screen.getAllByText(/^Meeting booked: /)).toHaveLength(2); // the banner and the timeline
+    expect(screen.getAllByText(/^Meeting booked: /)).toHaveLength(1); // the banner
     expect(screen.getByTestId('matters-card-slot-t1')).toBeTruthy();
     expect(screen.getByText('The time is free. Book it with one tap.')).toBeTruthy();
-    expect(screen.getByText('Meeting booked: Fri, Nov 13, 9:00 AM (Europe/Madrid)')).toBeTruthy();
-    // internal categories never show; unknown types are a plain update
-    expect(screen.getByText('Reply read')).toBeTruthy();
+    // the history and the cost are folded
+    expect(screen.queryByTestId('matters-timeline')).toBeNull();
+    await press('matters-history-toggle');
+    expect(screen.getByText('Meeting added to your calendar: Fri, Nov 13, 9:00 AM (Europe/Madrid)')).toBeTruthy();
+    // a read reply says what it meant; internal categories never show; unknown types are a plain update
+    expect(screen.getByText('Reply read: they chose a time')).toBeTruthy();
     expect(screen.queryByText(/picks_time/)).toBeNull();
     expect(screen.getByText('Update')).toBeTruthy();
-    expect(screen.getByText('Cost so far: about $0.0032 (3 AI calls, 2 emails)')).toBeTruthy();
+    // client feedback: technical costs stay out of the customer view
+    expect(screen.queryByText(/Cost so far/)).toBeNull();
+    expect(screen.queryByTestId('matters-usage')).toBeNull();
   });
 
   it('books a free time with one tap; a busy time is only information', async () => {
     mockService.decide.mockResolvedValue({ matterId: 'm1', id: 't1', status: 'approved', outcome: null, taskId: null, matterStatus: 'active' });
     await renderScreen();
     await press('matters-open-m1');
-    expect(screen.getAllByText('Book this time')).toHaveLength(1);
+    // the top card's decision is in the status box (Book / Other time / No), not on the card
+    expect(screen.getByTestId('matters-page-box-book')).toBeTruthy();
+    expect(screen.queryByTestId('matters-card-approve-t1')).toBeNull();
     // information only: one "Mark as read" button, never an "OK" that seems to do something
     expect(screen.getByTestId('matters-card-approve-t2')).toHaveTextContent('Mark as read');
     expect(screen.queryByTestId('matters-card-decline-t2')).toBeNull();
     expect(screen.getByTestId('matters-card-noreply-t2')).toHaveTextContent('Nothing was sent. Reply to them yourself if needed.');
     expect(screen.queryByTestId('matters-card-noreply-t1')).toBeNull();
     expect(screen.queryByText('OK')).toBeNull();
-    await press('matters-card-approve-t1');
+    await press('matters-page-box-book');
     expect(mockService.decide).toHaveBeenCalledWith({ matterId: 'm1', target: 'approval', id: 't1', action: 'approve' });
     expect(screen.getByText('That time is not free in your calendar.')).toBeTruthy();
   });
@@ -153,7 +169,8 @@ describe('matter page (A3)', () => {
     mockService.setStatus.mockResolvedValue({ matterId: 'm1', status: 'paused' });
     await renderScreen();
     await press('matters-open-m1');
-    expect(screen.getByText('Pause this matter')).toBeTruthy();
+    await press('matters-history-toggle');
+    expect(screen.getByText('Pause this request')).toBeTruthy();
     await press('matters-page-status');
     expect(mockService.setStatus).toHaveBeenCalledWith('m1', 'pause');
     expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Paused. Nothing is sent until you resume it.' });
@@ -164,8 +181,8 @@ describe('asking the assistant (A3)', () => {
   it('answers a status question, with no action to confirm', async () => {
     mockService.ask.mockResolvedValue({ intent: 'status', matterId: 'm1', title: 'Proposal from Carlos', answer: 'Carlos has not replied yet.' });
     await renderScreen();
-    await type('matters-ask-input', 'What is happening with Carlos?');
-    await press('matters-ask-send');
+    await type('matters-request', 'What is happening with Carlos?');
+    await press('matters-prepare');
     expect(mockService.ask).toHaveBeenCalledWith({ text: 'What is happening with Carlos?', language: 'en' });
     expect(screen.getByText('Carlos has not replied yet.')).toBeTruthy();
     expect(screen.queryByTestId('matters-ask-yes')).toBeNull();
@@ -175,8 +192,8 @@ describe('asking the assistant (A3)', () => {
     mockService.ask.mockResolvedValue({ intent: 'pause', matterId: 'm1', title: 'Proposal from Carlos', answer: 'Pause "Proposal from Carlos"? Nothing is sent while it is paused.' });
     mockService.setStatus.mockResolvedValue({ matterId: 'm1', status: 'paused' });
     await renderScreen();
-    await type('matters-ask-input', 'Pause Carlos');
-    await press('matters-ask-send');
+    await type('matters-request', 'Pause Carlos');
+    await press('matters-prepare');
     expect(mockService.setStatus).not.toHaveBeenCalled();
     await press('matters-ask-yes');
     expect(mockService.setStatus).toHaveBeenCalledWith('m1', 'pause');
@@ -188,8 +205,8 @@ describe('asking the assistant (A3)', () => {
     mockService.change.mockResolvedValue({ matterId: 'm1', status: 'active', title: 'Proposal from Carlos', readBack: 'Until: Mon, Nov 16.', questions: [], firstEmail: null, draftHash: HASH });
     mockService.confirmChange.mockResolvedValue({ matterId: 'm1', status: 'active', title: 'Proposal from Carlos', readBack: 'Until: Mon, Nov 16.', questions: [], firstEmail: null, draftHash: null });
     await renderScreen();
-    await type('matters-ask-input', 'Move the deadline to Monday');
-    await press('matters-ask-send');
+    await type('matters-request', 'Move the deadline to Monday');
+    await press('matters-prepare');
     await press('matters-ask-yes');
     expect(mockService.change).toHaveBeenCalledWith('m1', 'Move the deadline to Monday');
     expect(screen.getByText('Until: Mon, Nov 16.')).toBeTruthy();
@@ -198,13 +215,14 @@ describe('asking the assistant (A3)', () => {
     expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Change applied.' });
   });
 
-  it('turns a new delegation into a matter draft', async () => {
+  it('turns a new delegation into a request draft at once', async () => {
     mockService.ask.mockResolvedValue({ intent: 'new_matter', matterId: null, title: null, answer: 'I will set this up as a new matter.' });
     mockService.draft.mockResolvedValue({ matterId: 'm2', status: 'draft', title: 'Invoice', readBack: '', questions: ['What is the email address of Lucia?'], firstEmail: null, draftHash: null });
     await renderScreen();
-    await type('matters-ask-input', 'Ask Lucia for the invoice');
-    await press('matters-ask-send');
-    await press('matters-ask-yes');
+    await type('matters-request', 'Ask Lucia for the invoice');
+    await press('matters-prepare');
+    // a new request needs no yes: drafting sends nothing, the check comes next
+    expect(screen.queryByTestId('matters-ask-yes')).toBeNull();
     expect(mockService.draft).toHaveBeenCalledWith({ text: 'Ask Lucia for the invoice', source: 'text', language: 'en', timeZone: expect.any(String) });
     expect(screen.getByText('What is the email address of Lucia?')).toBeTruthy();
   });
@@ -226,5 +244,25 @@ describe('matter voice and format helpers', () => {
     expect(timelineDetail({ type: 'email_sent', at: '', detail: 'Carlos Ruiz' })).toBe('Carlos Ruiz');
     expect(formatCost(0.0032)).toBe('$0.0032');
     expect(formatCost(1.5)).toBe('$1.50');
+  });
+
+  it('says what a read reply meant, and why a reply was kept without acting', async () => {
+    const say = (type: string, detail: string) => i18n.t(timelineKey({ type, at: '', detail }));
+    expect(say('reply_read', 'picks_time')).toBe('Reply read: they chose a time');
+    expect(say('reply_read', 'nothing_to_do')).toBe('Reply read: nothing needed from you');
+    expect(say('reply_read', 'outside_mandate')).toBe('Reply read: it needs your decision');
+    expect(say('reply_read', 'unparsed')).toBe('Reply read: it needs your decision');
+    expect(say('reply_read', 'later_outcome')).toBe('Reply read');
+    expect(say('reply_not_acted_on', 'owner')).toBe('Reply from your own address: kept, not acted on');
+    expect(say('reply_not_acted_on', 'later_reason')).toBe('Reply kept, not acted on');
+    await i18n.changeLanguage('es');
+    expect(say('reply_read', 'picks_time')).toBe('Respuesta leída: ha elegido una hora');
+    expect(say('reply_not_acted_on', 'owner')).toBe('Respuesta desde tu propia dirección: guardada, sin actuar');
+    expect(say('meeting_booked', '')).toBe('Reunión añadida a tu calendario');
+    // "1 correo", never "1 correos"
+    const counts = { calls: i18n.t('matters:page.calls', { count: 3 }), emails: i18n.t('matters:page.emails', { count: 1 }) };
+    expect(i18n.t('matters:page.cost', { value: '$0.0061', ...counts })).toBe('Coste hasta ahora: unos $0.0061 (3 llamadas de IA, 1 correo)');
+    await i18n.changeLanguage('en');
+    expect(i18n.t('matters:page.usage', { calls: i18n.t('matters:page.calls', { count: 1 }), emails: i18n.t('matters:page.emails', { count: 2 }) })).toBe('So far: 1 AI call, 2 emails');
   });
 });

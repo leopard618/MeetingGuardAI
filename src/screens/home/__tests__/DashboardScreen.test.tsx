@@ -19,6 +19,8 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'UTC', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// the AI Assistant card has its own tests (screens/matters); here it renders nothing
+jest.mock('../AssistantCard', () => ({ AssistantCard: () => null }));
 
 // M9: the running-late sheet is a global host; the card only opens it with the row's start.
 const mockOpenRunningLate = jest.fn();

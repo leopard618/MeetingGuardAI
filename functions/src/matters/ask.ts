@@ -16,6 +16,9 @@
  * - pause, resume, cancel, change, new_matter: NOTHING is done here. The answer is a confirmation
  *   question written by code; the app asks it, and only on the owner's yes calls matterSetStatus,
  *   matterCancel, matterChange or matterDraft (which read back and confirm as usual).
+ * - other (client feedback, one assistant): not about the matters (the owner's own calendar, tasks,
+ *   notes, general questions): answered with nothing, so the app gives the words to the general
+ *   assistant. On a matter's page it is read as a status question about that matter.
  * - A3 feedback: move_meeting (move the booked meeting) and message (write to the contact now) are named the
  *   same way; on the owner's yes the app calls matterMove or matterMessage with the same words, and
  *   those only show the new time or the email first (write.ts).
@@ -61,7 +64,7 @@ import { MATTER_LIMITS, withModelCall, type MatterDoc } from './model';
 import { ASK_TEXT, BRIEF_TEXT, MOVE_TEXT, formatInstant } from './text';
 
 export const ASK_TOOL = 'answer_question';
-const INTENTS = ['status', 'pause', 'resume', 'cancel', 'change', 'new_matter', 'unclear', 'move_meeting', 'message', 'briefing'] as const satisfies readonly MatterAskIntent[];
+const INTENTS = ['status', 'pause', 'resume', 'cancel', 'change', 'new_matter', 'unclear', 'move_meeting', 'message', 'briefing', 'other'] as const satisfies readonly MatterAskIntent[];
 
 /** At most this many open matters are listed to the model (newest first). */
 const MAX_LISTED = 10;
@@ -83,7 +86,7 @@ export const ANSWER_QUESTION_TOOL: ToolDefinition = {
           type: 'string',
           enum: [...INTENTS],
           description:
-            'status: a question about what is happening, about one matter or about several or all of them. pause / resume / cancel: they want that done to a matter. move_meeting: move the meeting that is already booked to another day or time. message: write or say something to the contact of a matter now ("tell him I am late", "send her a reminder", "confirm the meeting with him"). change: any other change to a matter (deadline, follow-ups, the meeting times the assistant may offer, what to ask). briefing: they want to be briefed or prepared for a meeting or a matter ("brief me on my 3 pm", "prepare me for the Carlos meeting"); any meeting, also one the matters do not include. new_matter: a new task to hand over to someone the matters do not include. unclear: they want something done and you cannot tell what, or to which matter.',
+            'status: a question about what is happening, about one matter or about several or all of them. pause / resume / cancel: they want that done to a matter. move_meeting: move the meeting that is already booked to another day or time. message: write or say something to the contact of a matter now ("tell him I am late", "send her a reminder", "confirm the meeting with him"). change: any other change to a matter (deadline, follow-ups, the meeting times the assistant may offer, what to ask). briefing: they want to be briefed or prepared for a meeting or a matter ("brief me on my 3 pm", "prepare me for the Carlos meeting"); any meeting, also one the matters do not include. new_matter: a new task to hand over to someone the matters do not include (emailing, asking or following up someone for the owner). unclear: they want something done and you cannot tell what, or to which matter. other: not about the matters and nothing to hand over: a meeting in the calendar of the owner (create, move or cancel it), their tasks, reminders or notes, or a general question.',
         },
         matter_ref: { type: ['string', 'null'], description: 'The ref of the matter it is about ("m1"), or null when it is about several or all matters, none, or you cannot tell which.' },
         answer: { type: 'string', description: 'Only for status: the answer, one to three short sentences, from the records only (for several or all matters, from all their records). Empty otherwise.' },
@@ -303,6 +306,13 @@ export async function finishAsk(prep: AskPrep, args: AskArgs | null, tokens: Tok
   // on a matter's page the words are about that matter: never "which matter do you mean?"
   if (intent === 'unclear' && prep.onPage && target) intent = 'status';
   const said = plainAnswer(args?.answer ?? '');
+  // client feedback (one assistant): words that are not about the matters go to the general
+  // assistant in the app; nothing is answered or recorded here
+  if (intent === 'other' && !prep.onPage) {
+    logger.info('matters.asked', { uid: prep.uid, intent, matched: prep.matched.length, listed: listed.length, model: args !== null });
+    return { intent, matterId: null, title: null, answer: '' };
+  }
+  if (intent === 'other') intent = 'status';
   let answer: string;
   if (intent === 'briefing') {
     // A5: the briefing itself follows (matterStream); any meeting may be meant, so no matter is needed

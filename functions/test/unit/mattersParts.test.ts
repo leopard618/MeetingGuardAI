@@ -297,7 +297,7 @@ describe('matters text: the read-back and the email framing', () => {
     expect(text).toContain('I may ask for: the updated proposal; a time for a 30 minute meeting.');
     expect(text).toContain('Meeting: 30 minutes, at a free time in your calendar: Fri, Nov 13, 9:00 AM to 1:00 PM. I ask you before booking it.');
     expect(text).toContain('Follow-ups: if there is no answer, every 2 days, at most 3 times.');
-    expect(text).toContain('Until: Fri, Nov 13, 6:00 PM (Europe/Madrid).');
+    expect(text).toContain('Until: Fri, Nov 13, 6:00 PM (Madrid time).');
     expect(text).toContain('Your copy: every email in copy to ana@example.com.');
     expect(text).toContain('Nothing is sent until you confirm.');
     expect(text).not.toMatch(NO_FANCY_PUNCTUATION);
@@ -348,6 +348,13 @@ describe('matters text: the read-back and the email framing', () => {
     expect(senderName('', 'en')).toBe('Meeting Guard AI assistant');
     expect(senderName('Eve" <evil@x.com>\r\nBcc: a@b.c', 'en')).toBe('AI assistant for Eve evil@x.com Bcc: a@b.c');
     expect(disclosureFooter('Ana Lopez', 'en')).toMatch(/^--\nI am the AI assistant for Ana Lopez\. This email was written by AI/);
+  });
+
+  it('client feedback: every footer ends with a link to the website, in the email\'s language', () => {
+    expect(disclosureFooter('Ana Lopez', 'en').split('\n').pop()).toBe('Try Meeting Guard AI: https://meetingguard.ai');
+    expect(disclosureFooter('', 'en').split('\n').pop()).toBe('Try Meeting Guard AI: https://meetingguard.ai');
+    expect(disclosureFooter('Ana Lopez', 'es').split('\n').pop()).toBe('Prueba Meeting Guard AI: https://meetingguard.ai/es/');
+    expect(disclosureFooter('', 'es').split('\n').pop()).toBe('Prueba Meeting Guard AI: https://meetingguard.ai/es/');
   });
 
   it('strips invisible and bidi characters from the name, caps it at 40, and refuses names that look like us', () => {
