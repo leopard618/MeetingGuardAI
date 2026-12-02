@@ -767,3 +767,29 @@ export const PUSH_TUNING = {
   /** Push addresses kept per user (the oldest goes first): a few phones and tablets. */
   maxDevicesPerUser: 10,
 } as const;
+
+/**
+ * The Expo access token (enhanced push security: only requests with it may send to this app's
+ * tokens). Bound only by the senders (matterEventPush, guestAnswerPush, summaryPush, pushTick), so
+ * the secret must exist before they are deployed; the callables above do not bind it.
+ */
+export const EXPO_ACCESS_TOKEN = defineSecret('EXPO_ACCESS_TOKEN');
+
+/** When pushes go out (docs/v2/A8-DESIGN.md section 4). */
+export const PUSH_RULES = {
+  /** Quiet hours in the user's zone: from 21:00 a push waits until 7:00. */
+  quietStartHour: 21,
+  quietEndHour: 7,
+  /** One push per request and kind within this window (3 cards from one reply are one push). */
+  collapseMinutes: 10,
+  /** At most this many assistant pushes per user and local day; the rest wait for the morning. */
+  dailyLimit: 20,
+  /** Receipts are asked for tickets at least this old (Expo needs a while to hear from Apple and Google). */
+  receiptAfterMinutes: 15,
+  /** A ticket without a receipt after this long is dropped. */
+  ticketMaxAgeHours: 24,
+  /** The send log (kind and status, no text) is kept this long. */
+  logDays: 30,
+  /** Rows one pushTick handles per job (held pushes, tickets, clean-up). */
+  tickBatch: 300,
+} as const;

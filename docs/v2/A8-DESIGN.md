@@ -1,7 +1,8 @@
 # A8 design: notifications from the server (and the Assistant subscription)
 
 For: Dusko (owner of A8), Sven (the matter events and the booking email are his code), and
-Francisco for the questions in section 11. Status: draft for review, no code yet.
+Francisco for the questions in section 11. Status: agreed Dec 2 2026 (questions 1 to 4 answered
+as recommended); part 1 (addresses) and part 2a (senders) built on dev_dusko.
 
 Scope as agreed (Assistant-Proposal-2026-11-09.md, A8): notifications sent from the server for
 approval cards, briefings, the morning digest and failed sends or bookings, each opening the app;
@@ -80,7 +81,10 @@ TODO-2026-12-01 item 24 adds guest answers and summaries that reach a closed app
   deleted on the next receipt check.
 - **Switch:** Settings > Alert settings > "AI Assistant notifications" (on by default when the
   assistant is on). Off means no assistant pushes on any phone. Guest answer and summary pushes
-  get their own switches (question 11.3).
+  get their own switches (question 11.3, agreed). The three switches are stored on the server in
+  `pushDevices/{uid}` (`settings`) and changed through the `pushSettings` callable, not in the
+  preferences document: a new preferences key needs a rules change first, and an app that wrote
+  it before that deploy would fail every preferences save.
 
 ## 5. The phone
 
@@ -101,11 +105,15 @@ TODO-2026-12-01 item 24 adds guest answers and summaries that reach a closed app
 - `functions/src/push/` (new, mine): `expoPush.ts` (send, receipts, errors), `pushDevices.ts`
   (store), `pushTexts.ts` (5 languages), `decide.ts` (pure: event to push or nothing, collapse,
   quiet hours), `index.ts` (exports).
-- Functions: `registerPushDevice`, `unregisterPushDevice` (callables), `matterEventPush`,
-  `guestAnswerPush`, `summaryPush` (Firestore triggers), `pushTick` (every 15 minutes: held pushes
-  after 7:00, digests due, receipts).
-- Each send writes one row to `pushLog/{uid}/sends/{id}` (kind, status, no text) for the admin view
-  and a 30-day cleanup.
+- Functions: `registerPushDevice`, `unregisterPushDevice`, `pushSettings` (callables),
+  `matterEventPush`, `guestAnswerPush`, `summaryPush` (Firestore triggers), `pushTick` (every 15
+  minutes: held pushes after 7:00, receipts, clean-up; digests due come with the Good morning step).
+- Server-only collections, each row with `uid` (deleteAccount removes them by a single-field
+  query): `pushSent` (collapse markers), `pushHeld` (held for the morning or a retry),
+  `pushTickets` (waiting for receipts), `pushLog` (kind, category, status, counts, no text; 30 days).
+- `email_failed` pushes only when nobody sends it again by itself: the first email failed, or the
+  cause is not passing (configuration, rejected, mailbox, unknown). A refused booking that comes
+  with a card ("pick another time") is said by the card's push.
 - WhatsApp daily agenda: "See my day" (a session message, no template change) gets one more block
   for linked users with the assistant on: "Requests: 2 need you" and the meetings it arranged.
   The templates stay as Meta approved them.

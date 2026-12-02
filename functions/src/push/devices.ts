@@ -7,7 +7,7 @@
  * - register: one transaction. The same token under another account or installation (signed out
  *   and in as someone else on the same phone) is moved here; this installation's previous token
  *   is released. Then at most PUSH_TUNING.maxDevicesPerUser addresses stay (oldest out).
- * - unregister: sign-out on that phone; removeToken: Expo said DeviceNotRegistered.
+ * - unregister: sign-out on that phone; removeToken / removeTokenHash: Expo said DeviceNotRegistered.
  * - deleteUser: deleteAccount; every address of the account and its token index rows.
  * Nothing here logs a token.
  */
@@ -65,6 +65,7 @@ export interface PushDeviceStore {
   unregister(uid: string, installationId: string): Promise<void>;
   list(uid: string): Promise<PushDevice[]>;
   removeToken(token: string): Promise<void>;
+  removeTokenHash(hash: string): Promise<void>;
   deleteUser(uid: string): Promise<void>;
 }
 
@@ -76,6 +77,23 @@ export function firestorePushDeviceStore(db: Firestore): PushDeviceStore {
   async function list(uid: string): Promise<PushDevice[]> {
     const snapshot = await devicesOf(uid).get();
     return snapshot.docs.map((doc) => deviceFromDoc(doc.id, doc.data())).filter((device): device is PushDevice => device !== null);
+  }
+
+  /** Removes the index row and the address holding the token (when `token` is known, only if it still holds it). */
+  async function dropTokenHash(hash: string, token: string | null): Promise<void> {
+    const index = db.doc(`${PUSH_TOKENS_COLLECTION}/${hash}`);
+    await db.runTransaction(async (tx) => {
+      const indexSnap = await tx.get(index);
+      if (!indexSnap.exists) return;
+      const holder = tokenIndexSchema.safeParse(indexSnap.data());
+      if (holder.success) {
+        const device = deviceRef(holder.data.uid, holder.data.installationId);
+        const snap = await tx.get(device);
+        const current = snap.exists ? deviceFromDoc(device.id, snap.data()) : null;
+        if (current !== null && tokenHashOf(current.token) === hash && (token === null || current.token === token)) tx.delete(device);
+      }
+      tx.delete(index);
+    });
   }
 
   return {
@@ -129,19 +147,12 @@ export function firestorePushDeviceStore(db: Firestore): PushDeviceStore {
     list,
 
     async removeToken(token) {
-      const index = tokenRef(token);
-      await db.runTransaction(async (tx) => {
-        const indexSnap = await tx.get(index);
-        if (!indexSnap.exists) return;
-        const holder = tokenIndexSchema.safeParse(indexSnap.data());
-        if (holder.success) {
-          const device = deviceRef(holder.data.uid, holder.data.installationId);
-          const snap = await tx.get(device);
-          const current = snap.exists ? deviceFromDoc(device.id, snap.data()) : null;
-          if (current?.token === token) tx.delete(device);
-        }
-        tx.delete(index);
-      });
+      await dropTokenHash(tokenHashOf(token), token);
+    },
+
+    /** The receipt check knows only the hash. */
+    async removeTokenHash(hash) {
+      await dropTokenHash(hash, null);
     },
 
     async deleteUser(uid) {

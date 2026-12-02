@@ -14,7 +14,8 @@
  *      recursive passes below;
  *   2. users/{uid} (recursively: profile, meetings, notes, settings) -> entitlements/{uid} ->
  *      usage/{uid} (recursively) -> alertHealth/{uid} (M14);
- *   2b. the push addresses (A8): pushDevices/{uid} and the pushTokens rows naming the uid;
+ *   2b. the push addresses (A8): pushDevices/{uid} and the pushTokens rows naming the uid, and the
+ *      push rows naming it (pushSent, pushHeld, pushTickets, pushLog);
  *   2a. the assistant's matters (A1): users/{uid}/matters with their timelines and emails go with
  *      the recursive passes; their lookup documents (matterAddresses, matterMessageIds) are
  *      deleted by uid;
@@ -53,6 +54,7 @@ import {
 } from './matters/model';
 import { MICROSOFT_IDENTITIES_COLLECTION } from './microsoftSignIn';
 import { firestorePushDeviceStore } from './push/devices';
+import { firestorePushStore } from './push/store';
 import { deleteAccountRequestSchema, type DeleteAccountResponse } from './shared/aiContract';
 import { deleteSummaryDataForUid } from './summaries/accountDeletion';
 import { deleteWhatsAppDataForUid, firestoreLinkStore } from './whatsapp/link';
@@ -229,6 +231,7 @@ export function firebaseAccountDeletionPorts(): AccountDeletionPorts {
     },
     async deletePushDevices(uid) {
       await firestorePushDeviceStore(db).deleteUser(uid);
+      await firestorePushStore(db).deleteUserRows(uid);
     },
   };
 }

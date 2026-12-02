@@ -119,6 +119,7 @@ export const CALLABLES = {
   /** A8: the phone registers (and on sign-out removes) its push address for server notifications. */
   registerPushDevice: 'registerPushDevice',
   unregisterPushDevice: 'unregisterPushDevice',
+  pushSettings: 'pushSettings',
   /** M14 guest links: the owner's two (signed in) and the guest page's two (no sign-in). */
   guestLinkCreate: 'guestLinkCreate',
   guestLinkRevoke: 'guestLinkRevoke',
@@ -1099,6 +1100,13 @@ export const unregisterPushDeviceRequestSchema = z.object({ installationId: z.st
 export type UnregisterPushDeviceRequest = z.infer<typeof unregisterPushDeviceRequestSchema>;
 export const pushDeviceResponseSchema = z.object({ ok: z.literal(true) });
 export type PushDeviceResponse = z.infer<typeof pushDeviceResponseSchema>;
+/** A8: the user's push switches (all phones of the account). Every field is optional: none reads them. */
+export const pushSettingsSchema = z.object({ assistant: z.boolean(), guests: z.boolean(), summaries: z.boolean() });
+export type PushSettingsValue = z.infer<typeof pushSettingsSchema>;
+export const pushSettingsRequestSchema = z.object({ assistant: z.boolean().optional(), guests: z.boolean().optional(), summaries: z.boolean().optional() }).strict();
+export type PushSettingsRequest = z.infer<typeof pushSettingsRequestSchema>;
+export const pushSettingsResponseSchema = z.object({ settings: pushSettingsSchema });
+export type PushSettingsResponse = z.infer<typeof pushSettingsResponseSchema>;
 
 // M14: guest invitation links (functions/src/guests). One link per meeting, a 256-bit random
 // token (43 base64url characters) that the server stores only as a hash. The guest page shows

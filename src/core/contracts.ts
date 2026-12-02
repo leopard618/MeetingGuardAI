@@ -1978,6 +1978,7 @@ export const FUNCTIONS_CONTRACT: Readonly<Record<CallableName, { request: string
   // A8: the push address of this phone (docs/v2/A8-DESIGN.md)
   registerPushDevice: { request: 'registerPushDeviceRequestSchema', response: 'pushDeviceResponseSchema' },
   unregisterPushDevice: { request: 'unregisterPushDeviceRequestSchema', response: 'pushDeviceResponseSchema' },
+  pushSettings: { request: 'pushSettingsRequestSchema', response: 'pushSettingsResponseSchema' },
   guestLinkCreate: { request: 'guestLinkCreateRequestSchema', response: 'guestLinkCreateResponseSchema' },
   guestLinkRevoke: { request: 'guestLinkRevokeRequestSchema', response: 'guestLinkRevokeResponseSchema' },
   guestView: { request: 'guestViewRequestSchema', response: 'guestViewResponseSchema' },
