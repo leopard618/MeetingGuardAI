@@ -73,6 +73,8 @@ export const GLOBAL_STORAGE_KEYS = {
   alertHealth: 'mg:device:alerts.health',
   /** 1.7.1: the maps app the Directions button opens ("apple" | "google" | "waze"). Owner: directions. */
   mapsApp: 'mg:device:maps.app',
+  /** A8: random installation id and the last push address registration (account, hash, time). Owner: push. */
+  pushDevice: 'mg:device:push.device',
 } as const;
 
 /** Per-user key names; full key = `mg:{uid}:{name}`. Wiped on sign-out (prefix delete). */

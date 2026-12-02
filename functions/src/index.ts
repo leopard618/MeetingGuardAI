@@ -60,6 +60,9 @@ export {
 export { adminGetAlertsHealth, adminGetUser, adminGetWhatsapp, reportAlertHealth } from './admin/operations';
 // M14 guest invitation links (src/guests): no secrets, always deployed.
 export { guestLinkCreate, guestLinkRevoke, guestRespond, guestView } from './guests';
+// A8 server notifications (src/push, docs/v2/A8-DESIGN.md): the push address callables bind no
+// secret and send nothing, so they are always deployed.
+export { registerPushDevice, unregisterPushDevice } from './push';
 // The write callables are `undefined` while ZOOM_ENABLED is false at deploy time (the loader
 // skips undefined exports), so a deploy without the ZOOM_* secrets always succeeds.
 export { zoomCreateMeeting, zoomDeleteMeeting, zoomStatus, zoomSyncMeeting } from './zoom';

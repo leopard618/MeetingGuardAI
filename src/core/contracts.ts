@@ -1975,6 +1975,9 @@ export const FUNCTIONS_CONTRACT: Readonly<Record<CallableName, { request: string
   whatsappUnlink: { request: 'whatsappUnlinkRequestSchema', response: 'whatsappUnlinkResponseSchema' },
   whatsappMessages: { request: 'whatsappMessagesRequestSchema', response: 'whatsappMessagesResponseSchema' },
   reportAlertHealth: { request: 'reportAlertHealthRequestSchema', response: 'reportAlertHealthResponseSchema' },
+  // A8: the push address of this phone (docs/v2/A8-DESIGN.md)
+  registerPushDevice: { request: 'registerPushDeviceRequestSchema', response: 'pushDeviceResponseSchema' },
+  unregisterPushDevice: { request: 'unregisterPushDeviceRequestSchema', response: 'pushDeviceResponseSchema' },
   guestLinkCreate: { request: 'guestLinkCreateRequestSchema', response: 'guestLinkCreateResponseSchema' },
   guestLinkRevoke: { request: 'guestLinkRevokeRequestSchema', response: 'guestLinkRevokeResponseSchema' },
   guestView: { request: 'guestViewRequestSchema', response: 'guestViewResponseSchema' },

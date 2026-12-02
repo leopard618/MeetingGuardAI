@@ -68,6 +68,9 @@ function fakePorts(options: { failOn?: string; failOnce?: string; userExists?: b
     deleteGuestLinks: jest.fn(async (uid: string) => {
       calls.push(`guests:${uid}`);
     }),
+    deletePushDevices: jest.fn(async (uid: string) => {
+      calls.push(`push:${uid}`);
+    }),
   };
   return { ports, calls };
 }
@@ -89,6 +92,7 @@ describe('deleteAccount', () => {
       'microsoft:u1',
       'matters:u1',
       'guests:u1',
+      'push:u1',
       'auth:u1',
       'recursive:users/u1',
       'summaries:u1',

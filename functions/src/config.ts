@@ -737,3 +737,33 @@ export const SUMMARY_WHATSAPP_TUNING = {
   /** The worker's answer is read up to this many bytes. */
   maxResponseBytes: 64 * 1024,
 } as const;
+
+// ---------------------------------------------------------------------------------------------
+// A8: server notifications (functions/src/push, docs/v2/A8-DESIGN.md)
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Master switch of the pushes. NON-SECRET on purpose: the push address callables run while it is
+ * false (a phone may register before anything is sent), and nothing is ever sent while it is false.
+ */
+export const PUSH_ENABLED = defineBoolean('PUSH_ENABLED', {
+  default: false,
+  description: 'Sends server notifications (A8). Set EXPO_ACCESS_TOKEN before setting this to true.',
+});
+
+/** Who gets pushes while PUSH_ENABLED is true: comma-separated uids, empty = nobody, * = everyone. */
+export const PUSH_PILOT_UIDS = defineString('PUSH_PILOT_UIDS', {
+  default: '',
+  description: 'Comma-separated Firebase uids that get server notifications (empty = nobody, * = everyone).',
+});
+
+export const PUSH_TUNING = {
+  /** Expo accepts at most 100 messages per send request. */
+  sendBatch: 100,
+  /** Expo returns at most 1000 receipts per request. */
+  receiptBatch: 1000,
+  /** One HTTP call to Expo waits at most this long. */
+  requestTimeoutMs: 10_000,
+  /** Push addresses kept per user (the oldest goes first): a few phones and tablets. */
+  maxDevicesPerUser: 10,
+} as const;

@@ -14,6 +14,7 @@
  *      recursive passes below;
  *   2. users/{uid} (recursively: profile, meetings, notes, settings) -> entitlements/{uid} ->
  *      usage/{uid} (recursively) -> alertHealth/{uid} (M14);
+ *   2b. the push addresses (A8): pushDevices/{uid} and the pushTokens rows naming the uid;
  *   2a. the assistant's matters (A1): users/{uid}/matters with their timelines and emails go with
  *      the recursive passes; their lookup documents (matterAddresses, matterMessageIds) are
  *      deleted by uid;
@@ -51,6 +52,7 @@ import {
   MATTER_SPEND_COLLECTION,
 } from './matters/model';
 import { MICROSOFT_IDENTITIES_COLLECTION } from './microsoftSignIn';
+import { firestorePushDeviceStore } from './push/devices';
 import { deleteAccountRequestSchema, type DeleteAccountResponse } from './shared/aiContract';
 import { deleteSummaryDataForUid } from './summaries/accountDeletion';
 import { deleteWhatsAppDataForUid, firestoreLinkStore } from './whatsapp/link';
@@ -99,6 +101,8 @@ export interface AccountDeletionPorts {
    * uid), so a link already sent answers "invalid". The answers live under users/{uid}.
    */
   deleteGuestLinks(uid: string): Promise<void>;
+  /** A8: the push addresses (pushDevices/{uid}/devices and the pushTokens rows with this uid). */
+  deletePushDevices(uid: string): Promise<void>;
 }
 
 export async function deleteAccountData(uid: string, ports: AccountDeletionPorts, now: Date = new Date()): Promise<DeleteAccountResponse> {
@@ -117,6 +121,8 @@ export async function deleteAccountData(uid: string, ports: AccountDeletionPorts
   await ports.deleteMicrosoftIdentities(uid);
   await ports.deleteMatterLookups(uid);
   await ports.deleteGuestLinks(uid);
+  // A8: no push may reach a phone of a deleted account.
+  await ports.deletePushDevices(uid);
   await ports.deleteAuthUser(uid);
   // Late writes accepted between the first pass and the Auth deletion (see the header).
   await ports.recursiveDelete(`users/${uid}`);
@@ -220,6 +226,9 @@ export function firebaseAccountDeletionPorts(): AccountDeletionPorts {
           await batch.commit();
         }
       }
+    },
+    async deletePushDevices(uid) {
+      await firestorePushDeviceStore(db).deleteUser(uid);
     },
   };
 }
