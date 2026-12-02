@@ -127,7 +127,10 @@ module.exports = {
     // adds an InfoPlist.strings per language (CFBundleLocalizations, locales_config.xml and
     // resourceConfigurations change). Native config: store/APK build only, never an OTA update
     // onto 1.6.x. Frozen 2026-11-25 with M13 and M14 (docs/v2/RELEASE-1.7.0.md section 0).
-    version: '1.7.0',
+    // 1.7.1: JavaScript only (Directions, leave-on-time, Stop reminders, Good morning, fixes). The
+    // same code went out as an OTA update onto 1.7.0 (group 4bc7f314, 2026-12-02); 1.7.1 is the
+    // store build of it, so new installs get it without waiting for the update.
+    version: '1.7.1',
     // iOS permission prompts per language (M12): each file becomes <lang>.lproj/InfoPlist.strings.
     // Expo writes the values unescaped, so no double quotes, backslashes or line breaks in them
     // (src/i18n/__tests__/nativeStrings.test.ts). The English constants above stay the base

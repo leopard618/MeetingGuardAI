@@ -5,6 +5,9 @@ also the OTA runtime version.
 
 ## [1.7.1] - Unreleased (app update, branch `dev_dusko`)
 
+Shipped first as an OTA update onto the 1.7.0 runtime (production channel, update group
+4bc7f314, December 2), then as the 1.7.1 store builds (`version` 1.7.1 in `app.config.js`).
+
 ### Added
 
 - **Directions** (December 1): a Directions button on the meeting details, on the dashboard's
