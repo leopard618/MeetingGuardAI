@@ -187,6 +187,10 @@ module.exports = {
     },
     android: {
       package: 'com.meetingguard.ai',
+      // A8: the Firebase Android config (FCM, so the phone gets an Expo push token). Not in git (the
+      // repo is public): an EAS file environment variable gives its path; without it the build has
+      // no Android push, as before.
+      ...(trim(process.env.GOOGLE_SERVICES_JSON) ? { googleServicesFile: trim(process.env.GOOGLE_SERVICES_JSON) } : {}),
       // No Auto Backup: AsyncStorage holds the Firebase session (refresh token), the meeting cache
       // (conference passwords, third-party emails), the outbox and the assistant thread. A restore
       // on another device must never recreate a signed-in session without authentication.

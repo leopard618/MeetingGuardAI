@@ -350,6 +350,16 @@ export const ANDROID_CHANNELS = {
 export type AndroidChannelId = (typeof ANDROID_CHANNELS)[keyof typeof ANDROID_CHANNELS];
 export type AndroidChannelKind = AlertIntensity | 'followup' | 'briefing' | 'status';
 
+/**
+ * A8: the Android channels of the server notifications (src/services/push creates them; the server
+ * names them in each push, functions/src/push/deliver.ts PUSH_CHANNELS). One of each: the server
+ * does not know the vibration preference.
+ */
+export const PUSH_ANDROID_CHANNELS = {
+  assistant: 'mg-assistant-v1',
+  updates: 'mg-updates-v1',
+} as const;
+
 /** Channels of earlier versions (deleted at start; their pending notifications are rescheduled). */
 export const SUPERSEDED_ANDROID_CHANNELS = [
   'mg-alert-max-v1',

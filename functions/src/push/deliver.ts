@@ -27,8 +27,8 @@ export interface PushSettings {
 
 export const DEFAULT_PUSH_SETTINGS: PushSettings = { assistant: true, guests: true, summaries: true, quietHours: true };
 
-/** Android notification channels the app creates (src/services/push). */
-export const PUSH_CHANNELS: Readonly<Record<PushCategory, string>> = { assistant: 'assistant', guests: 'updates', summaries: 'updates' };
+/** Android notification channels the app creates (src/core/identifiers.ts PUSH_ANDROID_CHANNELS). */
+export const PUSH_CHANNELS: Readonly<Record<PushCategory, string>> = { assistant: 'mg-assistant-v1', guests: 'mg-updates-v1', summaries: 'mg-updates-v1' };
 
 export interface PushTicketRow {
   id: string;

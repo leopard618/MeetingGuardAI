@@ -37,7 +37,7 @@ import { AuthProvider } from '../services/auth';
 import { DataProvider } from '../services/data';
 import { startGuestNotifier } from '../services/guests';
 import { startAssistantDigestRefresh } from '../services/matters';
-import { startPushRegistration } from '../services/push';
+import { startPushPhone, startPushRegistration } from '../services/push';
 import { captureException } from '../services/sentry';
 import { reportUpdateLaunch } from '../services/updates';
 import { registerWhatsAppZoneRefresh } from '../services/whatsapp';
@@ -116,7 +116,9 @@ export function AppRoot(): ReactElement | null {
     const offAssistantDigest = startAssistantDigestRefresh({ onUpdated: () => void briefingScheduler.reconcile() });
     // A8: this phone's push address for the server notifications (builds with push on only).
     const offPush = startPushRegistration();
+    const offPushPhone = startPushPhone();
     return () => {
+      offPushPhone();
       offPush();
       offAssistantDigest();
       offGuests();

@@ -191,5 +191,28 @@
       "minutes_one": "{{count}} Min.",
       "minutes_other": "{{count}} Min."
     }
+  },
+  "push": {
+    "channels": {
+      "assistant": {
+        "name": "KI-Assistent",
+        "description": "Aufträge, die Ihre Antwort brauchen, gebuchte Termine und Probleme."
+      },
+      "updates": {
+        "name": "Gastantworten und Zusammenfassungen",
+        "description": "Wenn ein Gast antwortet oder eine Besprechungszusammenfassung eintrifft."
+      }
+    },
+    "settings": {
+      "label": "Benachrichtigungen von Meeting Guard AI",
+      "description": "Sie kommen auch, wenn die App geschlossen ist.",
+      "assistant": "Aufträge des KI-Assistenten",
+      "guests": "Gastantworten",
+      "summaries": "Besprechungszusammenfassungen",
+      "quietHours": "Ruhezeit, 21:00 bis 7:00 Uhr",
+      "quietHoursHint": "Benachrichtigungen warten bis 7:00 Uhr.",
+      "loadFailed": "Die Benachrichtigungseinstellungen konnten nicht geladen werden.",
+      "saveFailed": "Die Einstellung konnte nicht gespeichert werden. Bitte versuchen Sie es erneut."
+    }
   }
 }

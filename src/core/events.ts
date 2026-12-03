@@ -133,6 +133,11 @@ export interface CalendarSyncedEvent {
   error: AppErrorCode | null;
 }
 
+/** A8: `kind` is the push kind (needs_you, booked, email_problem, booking_problem, finished). */
+export interface PushAssistantEvent {
+  kind: string;
+}
+
 export interface LanguageChangedEvent {
   language: AppLanguage;
   /** 'user' = explicit choice (persist to preferences); 'preferences' = applied from synced prefs; 'device' = initial device default. */
@@ -148,6 +153,8 @@ export interface AppEventMap {
   'alerts:fired': AlertFiredEvent;
   'calendar:synced': CalendarSyncedEvent;
   'language:changed': LanguageChangedEvent;
+  /** A8: a server notification about the assistant arrived or was tapped (re-read the digest). */
+  'push:assistant': PushAssistantEvent;
 }
 
 export type AppEventName = keyof AppEventMap;

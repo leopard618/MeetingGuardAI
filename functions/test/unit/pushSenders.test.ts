@@ -217,7 +217,7 @@ describe('deliverPush', () => {
     const f = fakePorts();
     expect(await deliverPush('u1', NEEDS_YOU, f.ports, DAY)).toBe('sent');
     expect(f.sent[0]).toEqual([
-      expect.objectContaining({ to: TOKEN_EN, title: 'Requests', body: 'Meeting with Vicente: your answer is needed.', channelId: 'assistant', data: { url: 'meetingguardai://matters?matter=m1', kind: 'needs_you' } }),
+      expect.objectContaining({ to: TOKEN_EN, title: 'Requests', body: 'Meeting with Vicente: your answer is needed.', channelId: 'mg-assistant-v1', data: { url: 'meetingguardai://matters?matter=m1', kind: 'needs_you' } }),
       expect.objectContaining({ to: TOKEN_ES, title: 'Encargos', body: 'Meeting with Vicente: necesita tu respuesta.' }),
     ]);
     expect(f.tickets).toEqual([expect.objectContaining({ id: 't0', uid: 'u1' })]);

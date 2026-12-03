@@ -107,10 +107,13 @@ export function startAssistantDigestRefresh(
   const offAppState = deps.subscribeAppState((state) => {
     if (state === 'active') void refresh(false);
   });
+  // A8 (Dusko): a server notification about a request arrived or was tapped: read it now
+  const offPush = events.on('push:assistant', () => void refresh(true));
   void refresh(false);
   return () => {
     offStarted();
     offEnded();
     offAppState();
+    offPush();
   };
 }
