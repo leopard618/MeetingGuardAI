@@ -369,6 +369,7 @@ describe('account deletion wiring', () => {
       },
       revokeRefreshTokens: async () => true,
       deleteGuestLinks: async () => undefined,
+      deletePushDevices: async () => undefined,
       deleteSummaryData: (uid) => real.deleteSummaryData(uid),
       recursiveDelete: async (path) => {
         if (path.startsWith('users/')) {

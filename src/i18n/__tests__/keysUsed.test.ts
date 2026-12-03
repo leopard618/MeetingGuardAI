@@ -31,6 +31,7 @@ const EVENT_NAMES = {
   'alerts:fired': true,
   'calendar:synced': true,
   'language:changed': true,
+  'push:assistant': true,
 } satisfies Record<AppEventName, true>;
 
 const LANGUAGES: readonly AppLanguage[] = APP_LANGUAGES;

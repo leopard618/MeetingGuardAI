@@ -17,6 +17,8 @@ rules_version = '2';
 //   zoomMeetings/{zoomMeetingId}       Zoom owner registry server only (no client access at all)
 //   whatsapp*/** (7 collections)       WhatsApp bot state server only (no client access at all)
 //   alertHealth/{uid}                  M14 alarm health   server only (no client access at all)
+//   pushDevices/{uid}/**, pushTokens   A8 push addresses  server only (no client access at all)
+//   pushSent, pushHeld, pushTickets, pushLog  A8 senders  server only (no client access at all)
 //   guestLinks, guestMeetings, guestCounters  M14 guest links  server only (no client access at all)
 //   users/{uid}/guestResponses/{id}    M14 guest answers  owner read, owner marks seen/decided only
 //   microsoftIdentities/{oid}          Microsoft sign-in  server only (no client access at all)
@@ -541,6 +543,29 @@ service cloud.firestore {
     // M14: the alarm health each phone reports (reportAlertHealth callable) for the admin alerts
     // health view: permissions and alarm counts, no meeting data. Server only.
     match /alertHealth/{uid} {
+      allow read, write: if false;
+    }
+    // A8: the push addresses (registerPushDevice callable, functions/src/push/devices.ts): the
+    // Expo token of each installation and the token index. Server only: a client that could read
+    // them could send notifications to other accounts' phones.
+    match /pushDevices/{uid}/{document=**} {
+      allow read, write: if false;
+    }
+    match /pushTokens/{tokenHash} {
+      allow read, write: if false;
+    }
+    // A8 senders (functions/src/push/store.ts): collapse markers, pushes held for the morning,
+    // tickets waiting for receipts and the send log. Server only.
+    match /pushSent/{markerId} {
+      allow read, write: if false;
+    }
+    match /pushHeld/{heldId} {
+      allow read, write: if false;
+    }
+    match /pushTickets/{ticketId} {
+      allow read, write: if false;
+    }
+    match /pushLog/{rowId} {
       allow read, write: if false;
     }
     // M14 guest links (functions/src/guests): the token hash index, the owner's copy of the token

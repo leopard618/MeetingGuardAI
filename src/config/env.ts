@@ -40,7 +40,8 @@ export type EnvKey =
   | 'EXPO_PUBLIC_MSAL_TENANT'
   | 'EXPO_PUBLIC_REVENUECAT_ANDROID_KEY'
   | 'EXPO_PUBLIC_REVENUECAT_APPLE_KEY'
-  | 'EXPO_PUBLIC_MATTERS_ENABLED';
+  | 'EXPO_PUBLIC_MATTERS_ENABLED'
+  | 'EXPO_PUBLIC_PUSH_ENABLED';
 
 export type AppPlatform = 'ios' | 'android' | 'web' | 'windows' | 'macos' | 'native';
 
@@ -100,6 +101,12 @@ export interface AppEnv {
    * also needs MATTERS_ENABLED and the user on MATTERS_ALLOWED_UIDS.
    */
   mattersEnabled: boolean;
+  /**
+   * EXPO_PUBLIC_PUSH_ENABLED=1|true (A8, docs/v2/A8-DESIGN.md): the phone registers its push
+   * address for server notifications. Only in builds that carry the push config (1.8.0 on), so an
+   * OTA update never starts collecting push tokens on an older build.
+   */
+  pushEnabled: boolean;
 }
 
 export const DEFAULT_FUNCTIONS_REGION = 'us-central1';
@@ -143,6 +150,7 @@ const validators: Record<EnvKey, z.ZodType<string>> = {
   // RevenueCat public Apple SDK key (same dashboard page, the App Store app). Public by design.
   EXPO_PUBLIC_REVENUECAT_APPLE_KEY: z.string().regex(/^appl_[A-Za-z0-9]{10,}$/),
   EXPO_PUBLIC_MATTERS_ENABLED: z.string(),
+  EXPO_PUBLIC_PUSH_ENABLED: z.string(),
 };
 
 /** Keys the app cannot run without, per platform. */
@@ -195,6 +203,7 @@ export function parseEnv(raw: Partial<RawEnv>, platform: AppPlatform): AppEnv {
   const requiredInvalid = invalidKeys.some((key) => required.has(key));
   const useEmulatorsRaw = (values.EXPO_PUBLIC_USE_EMULATORS ?? '').toLowerCase();
   const mattersRaw = (values.EXPO_PUBLIC_MATTERS_ENABLED ?? '').toLowerCase();
+  const pushRaw = (values.EXPO_PUBLIC_PUSH_ENABLED ?? '').toLowerCase();
 
   return {
     isConfigured: missingKeys.length === 0 && !requiredInvalid,
@@ -221,6 +230,7 @@ export function parseEnv(raw: Partial<RawEnv>, platform: AppPlatform): AppEnv {
     useEmulators: useEmulatorsRaw === '1' || useEmulatorsRaw === 'true',
     emulatorHost: values.EXPO_PUBLIC_EMULATOR_HOST ?? DEFAULT_EMULATOR_HOST,
     mattersEnabled: mattersRaw === '1' || mattersRaw === 'true',
+    pushEnabled: pushRaw === '1' || pushRaw === 'true',
   };
 }
 
@@ -246,6 +256,7 @@ export function readRawEnv(): RawEnv {
     EXPO_PUBLIC_MSAL_CLIENT_ID: process.env.EXPO_PUBLIC_MSAL_CLIENT_ID,
     EXPO_PUBLIC_MSAL_TENANT: process.env.EXPO_PUBLIC_MSAL_TENANT,
     EXPO_PUBLIC_MATTERS_ENABLED: process.env.EXPO_PUBLIC_MATTERS_ENABLED,
+    EXPO_PUBLIC_PUSH_ENABLED: process.env.EXPO_PUBLIC_PUSH_ENABLED,
     EXPO_PUBLIC_REVENUECAT_ANDROID_KEY: process.env.EXPO_PUBLIC_REVENUECAT_ANDROID_KEY,
     EXPO_PUBLIC_REVENUECAT_APPLE_KEY: process.env.EXPO_PUBLIC_REVENUECAT_APPLE_KEY,
   };

@@ -73,6 +73,8 @@ export const GLOBAL_STORAGE_KEYS = {
   alertHealth: 'mg:device:alerts.health',
   /** 1.7.1: the maps app the Directions button opens ("apple" | "google" | "waze"). Owner: directions. */
   mapsApp: 'mg:device:maps.app',
+  /** A8: random installation id and the last push address registration (account, hash, time). Owner: push. */
+  pushDevice: 'mg:device:push.device',
 } as const;
 
 /** Per-user key names; full key = `mg:{uid}:{name}`. Wiped on sign-out (prefix delete). */
@@ -347,6 +349,16 @@ export const ANDROID_CHANNELS = {
 } as const;
 export type AndroidChannelId = (typeof ANDROID_CHANNELS)[keyof typeof ANDROID_CHANNELS];
 export type AndroidChannelKind = AlertIntensity | 'followup' | 'briefing' | 'status';
+
+/**
+ * A8: the Android channels of the server notifications (src/services/push creates them; the server
+ * names them in each push, functions/src/push/deliver.ts PUSH_CHANNELS). One of each: the server
+ * does not know the vibration preference.
+ */
+export const PUSH_ANDROID_CHANNELS = {
+  assistant: 'mg-assistant-v1',
+  updates: 'mg-updates-v1',
+} as const;
 
 /** Channels of earlier versions (deleted at start; their pending notifications are rescheduled). */
 export const SUPERSEDED_ANDROID_CHANNELS = [

@@ -191,5 +191,28 @@
       "minutes_one": "{{count}} min",
       "minutes_other": "{{count}} min"
     }
+  },
+  "push": {
+    "channels": {
+      "assistant": {
+        "name": "Assistant IA",
+        "description": "Demandes qui attendent votre réponse, réunions réservées et problèmes."
+      },
+      "updates": {
+        "name": "Réponses des invités et comptes rendus",
+        "description": "Quand un invité répond ou qu'un compte rendu de réunion arrive."
+      }
+    },
+    "settings": {
+      "label": "Notifications de Meeting Guard AI",
+      "description": "Elles arrivent même quand l'app est fermée.",
+      "assistant": "Demandes de l'assistant IA",
+      "guests": "Réponses des invités",
+      "summaries": "Comptes rendus de réunion",
+      "quietHours": "Heures calmes, de 21 h à 7 h",
+      "quietHoursHint": "Les notifications attendent 7 h.",
+      "loadFailed": "Impossible de charger les réglages des notifications.",
+      "saveFailed": "Impossible d'enregistrer le réglage. Veuillez réessayer."
+    }
   }
 }

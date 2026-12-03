@@ -17,6 +17,7 @@ import { ScreenBody } from '../shared/Section';
 import { useDiscardChangesGuard } from '../shared/useDiscardChangesGuard';
 import { useAlertPermission, useAlertSample } from './alertHooks';
 import { AlertDeliverySection, AlertExtraSettings, AlertPreferencesForm } from './AlertPreferencesForm';
+import { PushSettingsSection } from './PushSettingsSection';
 import {
   buildAlertSettingsPatch,
   isSettingsDraftValid,
@@ -78,6 +79,7 @@ export function AlertSettingsScreen(): ReactElement {
       <AlertPreferencesForm draft={draft} onChange={change} sample={sample} />
       <AlertExtraSettings draft={draft} onChange={change} />
       <AlertDeliverySection permission={permission} intensity={draft.alertIntensity} />
+      <PushSettingsSection />
     </ScreenBody>
   );
 }

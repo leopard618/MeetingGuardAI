@@ -714,6 +714,24 @@ describe('WhatsApp bot and Microsoft sign-in state (docs/v1/ARCHITECTURE.md 27 a
   });
 });
 
+describe('A8 push addresses (server only, written by registerPushDevice)', () => {
+  const CASES: ServerOnlyCase[] = [
+    ['an installation of the owner', 'pushDevices/alice/devices/install-1111', { token: 'ExponentPushToken[aaaaaaaaaaaaaaaaaaaaaa]', platform: 'android', appVersion: '1.8.0', language: 'en', createdAt: ISO, updatedAt: ISO }],
+    ['the owner root document', 'pushDevices/alice', { updatedAt: ISO }],
+    ['a token index row', `pushTokens/${'ab'.repeat(32)}`, { uid: 'alice', installationId: 'install-1111', updatedAt: ISO }],
+    ['a collapse marker', 'pushSent/alice_m_m1_needs_you_2900000', { uid: 'alice', expiresAt: ISO }],
+    ['a held push', 'pushHeld/alice_m_m1_needs_you', { uid: 'alice', releaseAt: ISO, createdAt: ISO }],
+    ['a ticket', 'pushTickets/ticket-1', { uid: 'alice', tokenHash: 'ab'.repeat(32), at: ISO }],
+    ['a send log row', 'pushLog/row-1', { uid: 'alice', kind: 'needs_you', status: 'sent', at: ISO }],
+  ];
+
+  describe.each(ACTORS)('%s', (_label, db) => {
+    it.each(CASES)('cannot read or write %s', async (_name, path, data) => {
+      await expectNoClientAccess(db(), path, data);
+    });
+  });
+});
+
 describe('admin dashboard state (server only, read through admin callables)', () => {
   const CASES: ServerOnlyCase[] = [
     ['an adminStats day', 'adminStats/ai/days/2026-10-05', { requests: 3, updatedAt: ISO }],

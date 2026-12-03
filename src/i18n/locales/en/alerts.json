@@ -191,5 +191,28 @@
       "minutes_one": "{{count}} min",
       "minutes_other": "{{count}} min"
     }
+  },
+  "push": {
+    "channels": {
+      "assistant": {
+        "name": "AI Assistant",
+        "description": "Requests that need your answer, booked meetings and problems."
+      },
+      "updates": {
+        "name": "Guest answers and summaries",
+        "description": "When a guest answers or a meeting summary arrives."
+      }
+    },
+    "settings": {
+      "label": "Notifications from Meeting Guard AI",
+      "description": "They arrive even when the app is closed.",
+      "assistant": "AI Assistant requests",
+      "guests": "Guest answers",
+      "summaries": "Meeting summaries",
+      "quietHours": "Quiet hours, 9 PM to 7 AM",
+      "quietHoursHint": "Notifications wait until 7 AM.",
+      "loadFailed": "The notification settings could not be loaded.",
+      "saveFailed": "The setting could not be saved. Please try again."
+    }
   }
 }

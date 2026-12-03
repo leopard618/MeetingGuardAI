@@ -12,6 +12,8 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'UTC', uses24hourClock: false }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// A8: the push switches section (hidden in builds without push) talks to the server
+jest.mock('../../../services/push', () => ({ callPushSettings: jest.fn() }));
 
 const mockUpdate = jest.fn();
 jest.mock('../../../services/data', () => {

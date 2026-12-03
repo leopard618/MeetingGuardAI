@@ -116,6 +116,10 @@ export const CALLABLES = {
   whatsappMessages: 'whatsappMessages',
   /** M14: the phone reports its alarm health for the admin alerts health view. */
   reportAlertHealth: 'reportAlertHealth',
+  /** A8: the phone registers (and on sign-out removes) its push address for server notifications. */
+  registerPushDevice: 'registerPushDevice',
+  unregisterPushDevice: 'unregisterPushDevice',
+  pushSettings: 'pushSettings',
   /** M14 guest links: the owner's two (signed in) and the guest page's two (no sign-in). */
   guestLinkCreate: 'guestLinkCreate',
   guestLinkRevoke: 'guestLinkRevoke',
@@ -1078,6 +1082,36 @@ export const reportAlertHealthRequestSchema = z.object({
 export type ReportAlertHealthRequest = z.infer<typeof reportAlertHealthRequestSchema>;
 export const reportAlertHealthResponseSchema = z.object({ ok: z.literal(true) });
 export type ReportAlertHealthResponse = z.infer<typeof reportAlertHealthResponseSchema>;
+
+// A8: server notifications (functions/src/push, docs/v2/A8-DESIGN.md). Each installation of the
+// app registers its Expo push token, the address the server sends to. Stored server only
+// (pushDevices/{uid}/devices/{installationId}); the app never reads it back. The language is the
+// app's, so a push speaks it. Removed on sign-out and when Expo reports the token as gone.
+export const EXPO_PUSH_TOKEN_PATTERN = /^Expo(?:nent)?PushToken\[[A-Za-z0-9_-]{10,200}\]$/;
+export const registerPushDeviceRequestSchema = z.object({
+  installationId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/),
+  token: z.string().regex(EXPO_PUSH_TOKEN_PATTERN),
+  platform: z.enum(['ios', 'android']),
+  appVersion: z.string().min(1).max(32),
+  language: z.enum(APP_LANGUAGES),
+});
+export type RegisterPushDeviceRequest = z.infer<typeof registerPushDeviceRequestSchema>;
+export const unregisterPushDeviceRequestSchema = z.object({ installationId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/) });
+export type UnregisterPushDeviceRequest = z.infer<typeof unregisterPushDeviceRequestSchema>;
+export const pushDeviceResponseSchema = z.object({ ok: z.literal(true) });
+export type PushDeviceResponse = z.infer<typeof pushDeviceResponseSchema>;
+/**
+ * A8: the user's push switches (all phones of the account). quietHours: hold pushes from 21:00 to 7:00
+ * (Francisco, Dec 2 2026: the user's choice, on by default). Every field is optional: none reads them.
+ */
+export const pushSettingsSchema = z.object({ assistant: z.boolean(), guests: z.boolean(), summaries: z.boolean(), quietHours: z.boolean() });
+export type PushSettingsValue = z.infer<typeof pushSettingsSchema>;
+export const pushSettingsRequestSchema = z
+  .object({ assistant: z.boolean().optional(), guests: z.boolean().optional(), summaries: z.boolean().optional(), quietHours: z.boolean().optional() })
+  .strict();
+export type PushSettingsRequest = z.infer<typeof pushSettingsRequestSchema>;
+export const pushSettingsResponseSchema = z.object({ settings: pushSettingsSchema });
+export type PushSettingsResponse = z.infer<typeof pushSettingsResponseSchema>;
 
 // M14: guest invitation links (functions/src/guests). One link per meeting, a 256-bit random
 // token (43 base64url characters) that the server stores only as a hash. The guest page shows
