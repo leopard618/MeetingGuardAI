@@ -50,7 +50,7 @@ export function isClarification(reply: string): boolean {
 }
 import { buildTaskContext, type TaskContext, type TaskReader } from './tasksContext';
 import { isValidTimeZone } from './time';
-import { ASSISTANT_TOOLS, RESOLVE_PENDING_TOOL, TASK_TOOLS } from './tools';
+import { ASSISTANT_TOOLS, RESOLVE_PENDING_TOOL, START_REQUEST_TOOL, TASK_TOOLS } from './tools';
 
 export interface AssistantDeps {
   quota: QuotaStore;
@@ -191,6 +191,8 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
     // v7: a debrief is nothing but tasks, so it always carries them (a v7 client by definition).
     const wantsTasks =
       (request.mode === 'chat' || request.mode === 'debrief') && (request.contractVersion ?? 0) >= 5 && deps.tasks !== undefined;
+    // A8: the chat may hand a request to Requests only in a build that can open it.
+    const offerRequests = request.mode === 'chat' && request.requestsEnabled === true;
     let tasksContext: TaskContext | null = null;
     if (wantsTasks && deps.tasks) {
       const taskRecords = await deps.tasks.listRecent(uid, AI_LIMITS.maxActions * 20);
@@ -206,6 +208,7 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
       messages: request.messages,
       pendingActions,
       clarificationsExhausted: quota.clarificationsUsed >= CLARIFICATIONS_PER_ACTION,
+      requestsEnabled: offerRequests,
       ...(deps.nonce ? { nonce: deps.nonce() } : {}),
     });
     const llm = deps.llm();
@@ -214,6 +217,7 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
       ...ASSISTANT_TOOLS,
       ...(tasksContext !== null ? TASK_TOOLS : []),
       ...(pendingActions.length > 0 ? [RESOLVE_PENDING_TOOL] : []),
+      ...(offerRequests ? [START_REQUEST_TOOL] : []),
     ];
     const completion: LlmResult = await llm.complete({
       messages,
@@ -248,6 +252,7 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
       context,
       tasksContext,
       allowNewMeetingLinks: (request.contractVersion ?? 0) >= 6,
+      allowStartRequest: offerRequests,
       userText: collectUserText(request.messages),
       ...(deps.newActionId ? { newActionId: deps.newActionId } : {}),
     });
@@ -304,7 +309,9 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
                 : 'resolve_reject'
               : mapped.actions.length > 0
                 ? 'actions'
-                : allDropped
+                : mapped.startRequest !== null
+                  ? 'start_request'
+                  : allDropped
                   ? 'need_details'
                   : 'empty',
         );
@@ -342,6 +349,7 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
       suggestions,
       usage,
       ...(resolution !== null ? { resolution } : {}),
+      ...(mapped.startRequest !== null ? { startRequest: { text: mapped.startRequest } } : {}),
     };
     const checked = assistantResponseSchema.safeParse(response);
     if (!checked.success) {
@@ -370,6 +378,7 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
       linkedTasks: mapped.actions.filter((action) => action.type === 'create_task' && action.task.meetingActionId !== null && action.task.meetingActionId !== undefined).length,
       resolutionBlocked,
       moveQuestion: moveQuestion !== null,
+      startRequest: mapped.startRequest !== null,
       finishReason: completion.finishReason,
       promptTokens: completion.usage?.promptTokens ?? null,
       completionTokens: completion.usage?.completionTokens ?? null,

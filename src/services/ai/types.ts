@@ -37,6 +37,8 @@ export interface ChatMessage extends AssistantChatMessage {
    * debrief is about (the bubble is labelled "Debrief: <title>").
    */
   debriefMeetingId?: string | null;
+  /** A8: an assistant reply that hands a request to Requests carries its text (a button opens it). */
+  startRequest?: string;
 }
 
 export interface ThreadState {

@@ -1,4 +1,4 @@
-import { ASSISTANT_TOOLS, RESOLVE_PENDING_TOOL, TASK_TOOLS, TOOL_NAMES } from '../../src/assistant/tools';
+import { ASSISTANT_TOOLS, RESOLVE_PENDING_TOOL, START_REQUEST_TOOL, TASK_TOOLS, TOOL_NAMES } from '../../src/assistant/tools';
 
 type Schema = Record<string, unknown>;
 
@@ -29,7 +29,7 @@ function collectIssues(schema: Schema, path: string, issues: string[]): void {
 }
 
 /** Every tool the model can ever see: the base set plus the conditional v4 and v5 tools. */
-const ALL_TOOLS = [...ASSISTANT_TOOLS, ...TASK_TOOLS, RESOLVE_PENDING_TOOL];
+const ALL_TOOLS = [...ASSISTANT_TOOLS, ...TASK_TOOLS, RESOLVE_PENDING_TOOL, START_REQUEST_TOOL];
 
 describe('assistant tools', () => {
   it('defines one strict tool per action type plus suggestions, tasks and pending resolution', () => {
@@ -44,6 +44,10 @@ describe('assistant tools', () => {
 
   it('keeps resolve_pending OUT of the base tool set (offered only with pending proposals)', () => {
     expect(ASSISTANT_TOOLS.map((tool) => tool.function.name)).not.toContain(TOOL_NAMES.resolve);
+  });
+
+  it('keeps start_request OUT of the base tool set (A8: offered only to builds that can open Requests)', () => {
+    expect(ASSISTANT_TOOLS.map((tool) => tool.function.name)).not.toContain(TOOL_NAMES.startRequest);
   });
 
   it('keeps the task tools OUT of the base tool set (offered only to v5 clients)', () => {

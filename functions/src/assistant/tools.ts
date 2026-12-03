@@ -46,6 +46,8 @@ export const TOOL_NAMES = {
   updateTask: 'update_task',
   deleteTask: 'delete_task',
   listTasks: 'list_tasks',
+  // A8 (offered only in chat mode when the request says requestsEnabled):
+  startRequest: 'start_request',
 } as const;
 export type ToolName = (typeof TOOL_NAMES)[keyof typeof TOOL_NAMES];
 
@@ -399,6 +401,26 @@ export const RESOLVE_PENDING_TOOL: ToolDefinition = {
   },
 };
 
+/**
+ * A8: offered IN ADDITION to the other tools, only in chat mode when the request says
+ * requestsEnabled (the app can open Requests). The call becomes the response's `startRequest`;
+ * the app shows a button that opens Requests with the text.
+ */
+export const START_REQUEST_TOOL: ToolDefinition = {
+  type: 'function',
+  function: {
+    name: TOOL_NAMES.startRequest,
+    description:
+      "Hand a request to Requests, the part of the app that writes to other people for the user (emails them, finds a time with them, asks them something, follows up) and handles their answers. Call it when the user asks you to contact, write to, email, ask, remind or follow up with another person, or to arrange or find a time for something with someone else. The app shows a button that opens Requests with this text; the user reviews everything there before anything is sent.",
+    strict: true,
+    parameters: object({
+      text: string(
+        "The request in the user's own words and language, as one complete instruction, keeping every name, email address, date, time and detail the user gave. Never add a detail, address or link the user did not give. Max 2000 characters.",
+      ),
+    }),
+  },
+};
+
 // ---------------------------------------------------------------------------------------------
 // Server-side argument schemas (shape only; value limits are applied when building actions)
 // ---------------------------------------------------------------------------------------------
@@ -508,6 +530,9 @@ export const listMeetingsArgsSchema = z.object({ meeting_refs: z.array(z.string(
 export const suggestRepliesArgsSchema = z.object({ suggestions: z.array(z.string()) });
 
 export const resolvePendingArgsSchema = z.object({ decision: z.enum(PENDING_RESOLUTIONS) });
+
+/** A8: start_request. */
+export const startRequestArgsSchema = z.object({ text: z.string() });
 
 const taskPersonArgs = z.object({ name: z.string(), email: z.string().nullable().default(null) });
 

@@ -53,6 +53,8 @@ export interface AssistantControllerDeps {
   /** Request context at send time. */
   /** M12: `language` is the UI language (the in-app AI chat answers in any APP_LANGUAGES entry). */
   getContext(): { language: AppLanguage; timezone: string; now: Date };
+  /** A8: this build can open Requests (the matters flag), so the chat may hand requests to it. */
+  requestsEnabled?: () => boolean;
   session?: SessionSource;
   createId?: (prefix: string) => string;
 }
@@ -188,6 +190,7 @@ export function createAssistantController(deps: AssistantControllerDeps): Assist
         // v5: tells the server which capabilities this build can parse (task action types).
         contractVersion: AI_CONTRACT_VERSION,
         ...(pendingActions.length > 0 ? { pendingActions } : {}),
+        ...(kind.mode === 'chat' && deps.requestsEnabled?.() === true ? { requestsEnabled: true } : {}),
       };
       const response = await deps.client.send(request);
       if (gen !== generation) return;
@@ -202,6 +205,7 @@ export function createAssistantController(deps: AssistantControllerDeps): Assist
         suggestions: response.suggestions,
         followUpMeetingId,
         ...(debriefMeetingId ? { debriefMeetingId } : {}),
+        ...(response.startRequest ? { startRequest: response.startRequest.text } : {}),
       };
       apply({ type: 'request_succeeded', userMessageId, reply, actions, usage: response.usage, followUpMeetingId });
       update({ isSending: false, followUpInFlight: null, debriefInFlight: null });

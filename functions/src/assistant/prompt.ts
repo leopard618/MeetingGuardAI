@@ -46,9 +46,20 @@ export interface PromptInput {
   pendingActions?: readonly PendingActionBrief[];
   /** The user already got CLARIFICATIONS_PER_ACTION un-charged clarifying questions in a row. */
   clarificationsExhausted?: boolean;
+  /** A8: the app can open Requests; chat mode then offers start_request. */
+  requestsEnabled?: boolean;
   /** Injectable for tests. */
   nonce?: string;
 }
+
+/** A8: what Requests is called in each app language (the Requests screen heading). */
+const REQUESTS_NAMES: Readonly<Record<AppLanguage, string>> = {
+  en: 'Requests',
+  es: 'Encargos',
+  pt: 'Pedidos',
+  fr: 'Demandes',
+  de: 'Auftr\u00e4ge',
+};
 
 /** M12: Portuguese is Brazilian Portuguese (pt-BR) under the code 'pt', French is France, German is Germany. */
 const LANGUAGE_NAMES: Readonly<Record<AppLanguage, string>> = {
@@ -95,9 +106,11 @@ export function buildSystemPrompt(input: {
   hasPendingActions?: boolean;
   hasTasks?: boolean;
   clarificationsExhausted?: boolean;
+  /** A8: start_request is offered (chat mode only). */
+  hasRequests?: boolean;
   nonce: string;
 }): string {
-  const { language, timeZone, now, mode, followUpRef, hasPendingActions, hasTasks, clarificationsExhausted, nonce } = input;
+  const { language, timeZone, now, mode, followUpRef, hasPendingActions, hasTasks, clarificationsExhausted, hasRequests, nonce } = input;
   const weekday = WEEKDAY_NAMES[getZonedParts(now, timeZone).weekday] ?? '';
   const lines = [
     'You are Meeting Guard AI, the meeting assistant inside the Meeting Guard mobile app.',
@@ -158,6 +171,14 @@ export function buildSystemPrompt(input: {
       '',
       '# Pending proposals',
       'The data block field "pendingProposals" lists proposals you made earlier that the user has NOT confirmed yet; the app shows them as confirmation cards right now. If the user\'s latest message is purely consent to them (in any wording), call resolve_pending with decision "confirm" and reply with one short sentence; if it is purely refusal, call resolve_pending with decision "reject". If the message changes ANY detail, do not call resolve_pending: propose the updated version with the normal tools. Never propose again something identical to a pending proposal.',
+    );
+  }
+  if (hasRequests === true && mode === 'chat') {
+    lines.push(
+      '',
+      '# Requests',
+      `The app also has Requests (called "${REQUESTS_NAMES[language]}" in the reply language): an assistant that writes to other people for the user and handles their answers (finding a time with someone, emailing them, asking them something, following up). When the user asks you to contact, write to, email, ask, remind or follow up with another person, or to arrange or find a time for something with someone else without giving a fixed date and time, call start_request with the request in the user's own words and language, keeping every name, email address, date, time and detail, and adding nothing. Then reply in one short sentence that they can open it in ${REQUESTS_NAMES[language]} below and review it there before anything is sent. Never say that a message was sent or a meeting was booked.`,
+      'Keep using the normal tools for the user\'s own calendar and tasks: "book a call with Ana tomorrow at 4pm" is create_meeting and "remind me to call Ana" is create_task. Only what needs someone else to be contacted goes to start_request; when one message asks for both, call both.',
     );
   }
   if (mode === 'debrief') {
@@ -240,6 +261,7 @@ export function buildPromptMessages(input: PromptInput): { messages: PromptMessa
     hasPendingActions: pendingActions.length > 0,
     hasTasks: tasksContext !== null,
     clarificationsExhausted: input.clarificationsExhausted === true,
+    hasRequests: input.requestsEnabled === true && input.mode === 'chat',
     nonce,
   });
   const messages: PromptMessage[] = [
@@ -425,7 +447,8 @@ export type FallbackKind =
   | 'need_details'
   | 'resolve_confirm'
   | 'resolve_reject'
-  | 'resolve_tap';
+  | 'resolve_tap'
+  | 'start_request';
 
 const FALLBACK_TEXT: Readonly<Record<AppLanguage, Record<FallbackKind, string>>> = {
   en: {
@@ -438,6 +461,7 @@ const FALLBACK_TEXT: Readonly<Record<AppLanguage, Record<FallbackKind, string>>>
     resolve_confirm: 'Got it, confirming it now.',
     resolve_reject: 'Okay, I dismissed it. Nothing was changed.',
     resolve_tap: 'I have not applied that yet. Tap Confirm on the proposal below, or tell me what to change.',
+    start_request: 'You can open it in Requests below and review it there before anything is sent.',
   },
   es: {
     actions: 'Preparé lo siguiente para ti. Revísalo y confírmalo.',
@@ -449,6 +473,7 @@ const FALLBACK_TEXT: Readonly<Record<AppLanguage, Record<FallbackKind, string>>>
     resolve_confirm: 'Entendido, lo confirmo ahora.',
     resolve_reject: 'Vale, lo descarté. No se cambió nada.',
     resolve_tap: 'Aún no lo apliqué. Toca Confirmar en la propuesta de abajo o dime qué cambiar.',
+    start_request: 'Puedes abrirlo en Encargos aquí abajo y revisarlo allí antes de que se envíe nada.',
   },
   pt: {
     actions: 'Preparei o seguinte para você. Revise e confirme.',
@@ -460,6 +485,7 @@ const FALLBACK_TEXT: Readonly<Record<AppLanguage, Record<FallbackKind, string>>>
     resolve_confirm: 'Entendido, vou confirmar agora.',
     resolve_reject: 'Certo, descartei. Nada foi alterado.',
     resolve_tap: 'Ainda não apliquei isso. Toque em Confirmar na proposta abaixo ou diga o que mudar.',
+    start_request: 'Você pode abrir em Pedidos aqui embaixo e revisar lá antes de qualquer envio.',
   },
   fr: {
     actions: "J'ai préparé ce qui suit pour vous. Vérifiez et confirmez.",
@@ -471,6 +497,7 @@ const FALLBACK_TEXT: Readonly<Record<AppLanguage, Record<FallbackKind, string>>>
     resolve_confirm: 'Compris, je confirme maintenant.',
     resolve_reject: "D'accord, je l'ai ignoré. Rien n'a été modifié.",
     resolve_tap: "Je ne l'ai pas encore appliqué. Touchez Confirmer sur la proposition ci-dessous, ou dites-moi quoi changer.",
+    start_request: 'Vous pouvez l\'ouvrir ci-dessous dans Demandes et tout y vérifier avant le moindre envoi.',
   },
   de: {
     actions: 'Ich habe Folgendes für Sie vorbereitet. Bitte prüfen und bestätigen Sie es.',
@@ -482,6 +509,7 @@ const FALLBACK_TEXT: Readonly<Record<AppLanguage, Record<FallbackKind, string>>>
     resolve_confirm: 'Verstanden, ich bestätige es jetzt.',
     resolve_reject: 'Okay, ich habe es verworfen. Es wurde nichts geändert.',
     resolve_tap: 'Das habe ich noch nicht übernommen. Tippen Sie unten im Vorschlag auf Bestätigen, oder sagen Sie mir, was ich ändern soll.',
+    start_request: 'Sie können ihn unten in Aufträgen öffnen und dort alles prüfen, bevor etwas gesendet wird.',
   },
 };
 

@@ -10,6 +10,7 @@
     "followUpFor": "Suivi : {{title}}",
     "followUpGeneric": "Suivi de réunion",
     "notSent": "Non envoyé",
+    "startRequest": "Ouvrir dans Demandes",
     "retry": "Réessayer",
     "clear": "Effacer la conversation",
     "clearTitle": "Effacer la conversation ?",
