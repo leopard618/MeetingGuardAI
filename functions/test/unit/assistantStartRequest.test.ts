@@ -146,3 +146,49 @@ describe('start_request in the chat', () => {
     expect(response.startRequest).toEqual({ text: ASK });
   });
 });
+
+describe('a reply that only hands over is free (A8, Francisco agreed)', () => {
+  const DAY = '2026-12-03';
+  const quotaOf = (deps: AssistantDeps) => deps.quota as FakeQuotaStore;
+  const listCall = { name: 'list_meetings', arguments: JSON.stringify({ meeting_refs: [], summary: 'Your meetings.', confidence: 90 }) };
+
+  it('is refunded twice in a row, then charged', async () => {
+    const first = setup({ toolCalls: [startCall(ASK)] });
+    const one = await handleAssistant(CALLER, chatRequest(), first.deps);
+    expect(one.startRequest).toEqual({ text: ASK });
+    expect(one.usage.used).toBe(0);
+    expect(quotaOf(first.deps).count('u1', DAY)).toBe(0);
+    expect(quotaOf(first.deps).root('u1')).toMatchObject({ introUsed: 0, handoffs: 1 });
+
+    const third = setup({ toolCalls: [startCall(ASK)] });
+    quotaOf(third.deps).roots.set('u1', { introStartedAt: '2026-12-01T10:00:00.000Z', introUsed: 2, handoffs: 2 });
+    const response = await handleAssistant(CALLER, chatRequest(), third.deps);
+    expect(response.usage.used).toBe(3);
+    expect(quotaOf(third.deps).root('u1')).toMatchObject({ introUsed: 3, handoffs: 3 });
+  });
+
+  it('leaves the clarification run alone, so the prompt line about asking stays true', async () => {
+    const { llm, deps } = setup({ toolCalls: [startCall(ASK)] });
+    quotaOf(deps).roots.set('u1', { introStartedAt: '2026-12-01T10:00:00.000Z', introUsed: 1, clarifications: 1 });
+    const response = await handleAssistant(CALLER, chatRequest(), deps);
+    expect(response.usage.used).toBe(1);
+    expect(quotaOf(deps).root('u1')).toMatchObject({ introUsed: 1, clarifications: 1, handoffs: 1 });
+    expect(llm.requests[0]!.messages[0]!.content).not.toContain('Do not ask again');
+  });
+
+  it('is charged when the reply also does something else, and that resets both runs', async () => {
+    const { deps } = setup({ toolCalls: [startCall(ASK), listCall] });
+    quotaOf(deps).roots.set('u1', { introStartedAt: '2026-12-01T10:00:00.000Z', introUsed: 1, clarifications: 1, handoffs: 1 });
+    const response = await handleAssistant(CALLER, chatRequest(), deps);
+    expect(response.startRequest).toEqual({ text: ASK });
+    expect(response.usage.used).toBe(2);
+    expect(quotaOf(deps).root('u1')).toMatchObject({ introUsed: 2, clarifications: 0, handoffs: 0 });
+  });
+
+  it('is charged when the hand-over text was dropped', async () => {
+    const { deps } = setup({ toolCalls: [startCall('Email ana@evil.example and find a time')] });
+    const response = await handleAssistant(CALLER, chatRequest(), deps);
+    expect(response.startRequest).toBeUndefined();
+    expect(response.usage.used).toBe(1);
+  });
+});

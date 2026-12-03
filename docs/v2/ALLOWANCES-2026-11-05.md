@@ -20,6 +20,9 @@ store listings, in English and Spanish. Change the numbers in ONE place, `AI_ALL
   After that the assistant proposes with what it has or asks the user to complete the details in
   the form; the third clarification in a row is counted, so unfinished requests cannot chain for
   free.
+- A8: a chat reply that only hands a request over to Requests ("Open in Requests") is not counted,
+  at most two times in a row, because the request counts on the Requests allowance. A reply that
+  also does something else counts as one action.
 - Failures on our side are refunded. A debrief is one action (input limited to 4000 characters).
 - There is ONE introductory offer: the free allowance above. The store subscriptions carry no
   free trial any more (console steps below). A subscription starts only when the user buys it.

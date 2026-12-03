@@ -11,6 +11,7 @@ import {
   readUsageRoot,
   refundQuota,
   settleClarification,
+  settleFreeReply,
   subscriptionCycle,
   type UsageRoot,
 } from '../../src/assistant/quota';
@@ -254,6 +255,28 @@ describe('settleClarification', () => {
   });
 });
 
+describe('settleFreeReply (A8 hand-offs)', () => {
+  it('keeps hand-offs on their own run of two, and a charged reply resets both runs', async () => {
+    const store = new FakeQuotaStore();
+    for (const expected of [true, true, false]) {
+      const decision = await consumeQuota(store, 'u1', NOW);
+      expect(await settleFreeReply(store, 'u1', decision, 'handoff', NOW)).toEqual({ refunded: expected });
+    }
+    expect(store.root('u1')).toMatchObject({ introUsed: 1, handoffs: 3 });
+    const asking = await consumeQuota(store, 'u1', NOW);
+    expect(await settleFreeReply(store, 'u1', asking, 'clarification', NOW)).toEqual({ refunded: true });
+    expect(store.root('u1')).toMatchObject({ introUsed: 1, handoffs: 3, clarifications: 1 });
+    const answer = await consumeQuota(store, 'u1', NOW);
+    expect(await settleFreeReply(store, 'u1', answer, null, NOW)).toEqual({ refunded: false });
+    expect(store.root('u1')).toMatchObject({ introUsed: 2, handoffs: 0, clarifications: 0 });
+  });
+
+  it('reads a missing or bad counter as zero', () => {
+    expect(readUsageRoot({ handoffs: -1 }).handoffs).toBe(0);
+    expect(readUsageRoot({}).handoffs).toBe(0);
+  });
+});
+
 describe('readUsageRoot', () => {
   it('reads leniently', () => {
     expect(readUsageRoot(undefined)).toEqual(EMPTY_USAGE_ROOT);
@@ -264,6 +287,7 @@ describe('readUsageRoot', () => {
       cycleKey: NOW.toISOString(),
       cycleUsed: 9,
       clarifications: 1,
+      handoffs: 0,
     });
   });
 });

@@ -12,13 +12,19 @@
  *
  * Counters are server-owned, atomic per user and shared by every device: the UTC-day counter in
  * usage/{uid}/days/{yyyy-mm-dd} (kept for every plan) and the root document usage/{uid}
- * (introStartedAt, introUsed, cycleKey + cycleUsed for the current paid cycle, clarifications).
+ * (introStartedAt, introUsed, cycleKey + cycleUsed for the current paid cycle, clarifications,
+ * handoffs).
  * The plan comes from the server-owned entitlement, read in the same transaction.
  *
  * Clarifications: a reply that only asks the user for missing details is not charged, at most
  * CLARIFICATIONS_PER_ACTION times in a row (handler.ts settles that after the model answered);
  * the counter resets on the next real answer or proposal, so a chain of unfinished requests
  * cannot run for free.
+ *
+ * Hand-offs (A8): a chat reply that only hands a request over to Requests (start_request, nothing
+ * else) is not charged either, at most FREE_HANDOFFS_IN_A_ROW times in a row: the request itself
+ * counts on the Requests allowance. Its own counter, so the clarification prompt line stays true;
+ * neither kind resets the other, only a charged reply resets both (a bounded run of free replies).
  */
 import type { Firestore } from 'firebase-admin/firestore';
 
@@ -34,6 +40,9 @@ import { resolveEffectivePlan } from '../shared/entitlement';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
+/** A8: hand-off-only chat replies in a row that are not charged (Francisco agreed). */
+export const FREE_HANDOFFS_IN_A_ROW = 2;
+
 /** usage/{uid}: the per-user counters that are not per UTC day. */
 export interface UsageRoot {
   /** First AI action of the free allowance (ISO); null until the first one. */
@@ -45,6 +54,8 @@ export interface UsageRoot {
   cycleUsed: number;
   /** Clarification replies in a row that were not charged (reset by a real answer). */
   clarifications: number;
+  /** A8: hand-off-only replies in a row that were not charged (reset by a charged reply). */
+  handoffs: number;
 }
 
 export const EMPTY_USAGE_ROOT: Readonly<UsageRoot> = Object.freeze({
@@ -53,6 +64,7 @@ export const EMPTY_USAGE_ROOT: Readonly<UsageRoot> = Object.freeze({
   cycleKey: null,
   cycleUsed: 0,
   clarifications: 0,
+  handoffs: 0,
 });
 
 function nonNegativeInt(value: unknown): number {
@@ -73,6 +85,7 @@ export function readUsageRoot(raw: unknown): UsageRoot {
     cycleKey: isoOrNull(record.cycleKey),
     cycleUsed: nonNegativeInt(record.cycleUsed),
     clarifications: nonNegativeInt(record.clarifications),
+    handoffs: nonNegativeInt(record.handoffs),
   };
 }
 
@@ -271,7 +284,7 @@ export async function consumeQuota(store: QuotaStore, uid: string, now: Date): P
     if (evaluation.allowed) {
       const nowIso = now.toISOString();
       tx.writeUsageCount(uid, dayKey, evaluation.nextDayCount, nowIso);
-      const { clarifications: _clarifications, ...counters } = evaluation.nextRoot;
+      const { clarifications: _clarifications, handoffs: _handoffs, ...counters } = evaluation.nextRoot;
       tx.writeUsageRoot(uid, counters, nowIso);
     }
     return {
@@ -328,8 +341,8 @@ export interface ClarificationSettlement {
 /**
  * After the model answered: a reply that only asked for missing details is refunded while the
  * user has fewer than CLARIFICATIONS_PER_ACTION un-charged clarifications in a row; any other
- * reply resets that run. The third clarification in a row stays charged (and the prompt told
- * the model to stop asking, handler.ts).
+ * charged reply resets that run. The third clarification in a row stays charged (and the prompt
+ * told the model to stop asking, handler.ts).
  */
 export async function settleClarification(
   store: QuotaStore,
@@ -338,17 +351,41 @@ export async function settleClarification(
   clarification: boolean,
   now: Date,
 ): Promise<ClarificationSettlement> {
+  return settleFreeReply(store, uid, decision, clarification ? 'clarification' : null, now);
+}
+
+/** A reply that may be free: one that only asks for details, or (A8) one that only hands over. */
+export type FreeReplyKind = 'clarification' | 'handoff';
+
+/**
+ * After the model answered: a free kind of reply is refunded while its own run is under its limit
+ * (CLARIFICATIONS_PER_ACTION, FREE_HANDOFFS_IN_A_ROW) and adds one to that run; any other reply
+ * (kind null) keeps its charge and resets both runs.
+ */
+export async function settleFreeReply(
+  store: QuotaStore,
+  uid: string,
+  decision: Pick<QuotaDecision, 'dayKey' | 'charges'>,
+  kind: FreeReplyKind | null,
+  now: Date,
+): Promise<ClarificationSettlement> {
   return store.runTransaction(async (tx) => {
     const nowIso = now.toISOString();
     const root = readUsageRoot(await tx.readUsageRoot(uid));
-    if (!clarification) {
-      if (root.clarifications !== 0) tx.writeUsageRoot(uid, { clarifications: 0 }, nowIso);
+    if (kind === null) {
+      if (root.clarifications !== 0 || root.handoffs !== 0) tx.writeUsageRoot(uid, { clarifications: 0, handoffs: 0 }, nowIso);
       return { refunded: false };
     }
+    const run = kind === 'clarification' ? root.clarifications : root.handoffs;
+    const limit = kind === 'clarification' ? CLARIFICATIONS_PER_ACTION : FREE_HANDOFFS_IN_A_ROW;
     const dayCount = await tx.readUsageCount(uid, decision.dayKey);
-    const refund = root.clarifications < CLARIFICATIONS_PER_ACTION;
+    const refund = run < limit;
     const next = refund ? refundIn(tx, uid, decision.dayKey, decision.charges, root, dayCount, nowIso) : root;
-    tx.writeUsageRoot(uid, { introUsed: next.introUsed, cycleUsed: next.cycleUsed, clarifications: root.clarifications + 1 }, nowIso);
+    tx.writeUsageRoot(
+      uid,
+      { introUsed: next.introUsed, cycleUsed: next.cycleUsed, ...(kind === 'clarification' ? { clarifications: run + 1 } : { handoffs: run + 1 }) },
+      nowIso,
+    );
     return { refunded: refund };
   });
 }

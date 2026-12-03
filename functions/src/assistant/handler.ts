@@ -36,12 +36,12 @@ import { isPlainConsent, lastUserText, missingMoveQuestion } from './guards';
 import { collapseRepeatedReply, plainClip } from './plainText';
 import { buildPromptMessages, collectUserText, composeListAnswer, fallbackReply, listAnswerItems } from './prompt';
 import { recoverToolCallsFromText } from './recover';
-import { consumeQuota, refundQuota, settleClarification, type QuotaDecision, type QuotaStore } from './quota';
+import { consumeQuota, refundQuota, settleFreeReply, type QuotaDecision, type QuotaStore } from './quota';
 
 /**
  * A reply that only asks the user for missing details: short and ending in a question mark (the
  * Spanish opener counts too). Used with "no tool call, no proposal, no resolution" to decide
- * whether the request is charged (quota.ts settleClarification).
+ * whether the request is charged (quota.ts settleFreeReply).
  */
 export function isClarification(reply: string): boolean {
   const text = reply.trim();
@@ -50,7 +50,7 @@ export function isClarification(reply: string): boolean {
 }
 import { buildTaskContext, type TaskContext, type TaskReader } from './tasksContext';
 import { isValidTimeZone } from './time';
-import { ASSISTANT_TOOLS, RESOLVE_PENDING_TOOL, START_REQUEST_TOOL, TASK_TOOLS } from './tools';
+import { ASSISTANT_TOOLS, RESOLVE_PENDING_TOOL, START_REQUEST_TOOL, TASK_TOOLS, TOOL_NAMES } from './tools';
 
 export interface AssistantDeps {
   quota: QuotaStore;
@@ -335,9 +335,18 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
     // the run resets on any real answer, so unfinished requests cannot chain for free.
     const clarification =
       request.mode === 'chat' && toolCalls.length === 0 && mapped.actions.length === 0 && resolution === null && isClarification(reply);
+    // A8: a reply that only hands a request over to Requests (every tool call is start_request and
+    // nothing else came of it) is not charged either, at most FREE_HANDOFFS_IN_A_ROW times in a
+    // row: the request itself counts on the Requests allowance (Francisco agreed).
+    const handoff =
+      request.mode === 'chat' &&
+      mapped.startRequest !== null &&
+      mapped.actions.length === 0 &&
+      resolution === null &&
+      toolCalls.every((call) => call.name === TOOL_NAMES.startRequest);
     let usage = quota.usage;
     try {
-      const settled = await settleClarification(deps.quota, uid, quota, clarification, now);
+      const settled = await settleFreeReply(deps.quota, uid, quota, clarification ? 'clarification' : handoff ? 'handoff' : null, now);
       if (settled.refunded) usage = { ...usage, used: Math.max(0, usage.used - 1) };
     } catch (settleError) {
       logger.warn('assistant.clarification_settle_failed', { uid, ...describeError(settleError) });
@@ -379,6 +388,7 @@ export async function runAssistant(uid: string, request: AssistantRequest, deps:
       resolutionBlocked,
       moveQuestion: moveQuestion !== null,
       startRequest: mapped.startRequest !== null,
+      handoff,
       finishReason: completion.finishReason,
       promptTokens: completion.usage?.promptTokens ?? null,
       completionTokens: completion.usage?.completionTokens ?? null,
