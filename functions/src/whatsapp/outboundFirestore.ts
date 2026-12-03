@@ -8,6 +8,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 
 import { SUMMARIES_ENABLED, SUMMARIES_PILOT_UIDS } from '../config';
 import { firestoreQuotaStore, peekQuota } from '../assistant/quota';
+import { mattersOnFor } from '../push/mattersGate';
 import { APP_LANGUAGES, RECURRENCE_FREQS, type AppLanguage } from '../shared/aiContract';
 import { expandOccurrences, type RecurringMeetingLike } from '../shared/recurrence';
 import { isValidTimeZone, toLocalDateTime } from '../shared/time';
@@ -154,6 +155,31 @@ export function firestoreOutboundReader(db: Firestore): OutboundReader {
         timezone: zone !== null && zone !== 'UTC' && isValidTimeZone(zone) ? zone : null,
         briefingTime: briefing !== null && /^([01]\d|2[0-3]):[0-5]\d$/.test(briefing) ? briefing : '08:00',
       };
+    },
+    // A8: what waits for the owner and the meetings the assistant booked in the next 7 days, read
+    // from the matters themselves (the digest builder loads code this webhook must not load)
+    async assistantDigest(uid) {
+      if (!(await mattersOnFor(uid))) return null;
+      const snapshot = await db
+        .collection(`users/${uid}/matters`)
+        .where('status', 'in', ['active', 'paused', 'done'])
+        .select('status', 'title', 'pendingApprovals', 'booking')
+        .limit(100)
+        .get();
+      const nowMs = Date.now();
+      const horizonMs = nowMs + 7 * 86_400_000;
+      let needsYou = 0;
+      const meetings: { title: string; start: string }[] = [];
+      for (const doc of snapshot.docs) {
+        const data = doc.data() as Record<string, unknown>;
+        const pending = typeof data.pendingApprovals === 'number' ? data.pendingApprovals : 0;
+        if (data.status !== 'done' && pending > 0) needsYou += pending;
+        const start = str((data.booking as Record<string, unknown> | null | undefined)?.start);
+        const startMs = start === null ? NaN : Date.parse(start);
+        if (start !== null && startMs > nowMs && startMs < horizonMs) meetings.push({ title: str(data.title) ?? '', start });
+      }
+      meetings.sort((a, b) => a.start.localeCompare(b.start));
+      return { needsYou, meetings };
     },
     async dayItems(uid, fromIso, toIso) {
       const [oneOffs, series] = await Promise.all([

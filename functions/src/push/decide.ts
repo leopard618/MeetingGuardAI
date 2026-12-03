@@ -149,6 +149,25 @@ export function intentForSummary(docRaw: unknown, summaryId: string, meetingTitl
   return null;
 }
 
+/** The Good morning screen; with a count it also shows the assistant's row (src/core/identifiers.ts goodMorningDeepLink). */
+export function goodMorningLink(needsYou: number): string {
+  return needsYou > 0 ? `${DEEP_LINK_PREFIX}good-morning?assistant=${needsYou}` : `${DEEP_LINK_PREFIX}good-morning`;
+}
+
+/** The morning digest of one local day: one push per day (the key carries the day). */
+export function intentForDigest(counts: { needsYou: number; moved: number }, day: string): PushIntent {
+  const needs = Math.max(0, Math.min(9999, Math.floor(counts.needsYou)));
+  const moved = Math.max(0, Math.min(9999, Math.floor(counts.moved)));
+  return {
+    kind: 'digest',
+    category: 'assistant',
+    key: `d_${safeId(day)}`,
+    url: goodMorningLink(needs),
+    params: { needs: String(needs), moved: String(moved) },
+    zoneHint: null,
+  };
+}
+
 /** The zone to use: the preferences zone, the hint, else UTC. */
 export function zoneOf(preferred: string | null, hint: string | null): string {
   if (preferred !== null && isValidTimeZone(preferred)) return preferred;

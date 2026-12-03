@@ -55,7 +55,7 @@ describe('push texts', () => {
   it('renders every kind in every language without typographic characters', () => {
     for (const language of APP_LANGUAGES) {
       for (const kind of PUSH_KINDS) {
-        const { title, body } = renderPush(kind, { title: 'Budget', contact: 'Ana', guest: 'Luis', meeting: 'Weekly sync', when: '2026-12-04T17:00:00.000Z' }, language, 'Europe/Madrid');
+        const { title, body } = renderPush(kind, { title: 'Budget', contact: 'Ana', guest: 'Luis', meeting: 'Weekly sync', when: '2026-12-04T17:00:00.000Z', needs: '2', moved: '1' }, language, 'Europe/Madrid');
         expect(title.length).toBeGreaterThan(0);
         expect(body.length).toBeGreaterThan(0);
         expect(body.length).toBeLessThan(160);
@@ -320,7 +320,7 @@ describe('runPushTick', () => {
         { uid: 'u1', intent: NEEDS_YOU, releaseAt: new Date(DAY.getTime() - 13 * 3_600_000).toISOString() },
       ],
     });
-    expect(await runPushTick(f.ports, t.tick, DAY)).toEqual({ held: 2, sent: 1, dropped: 1, receipts: 0, gone: 0, cleaned: 2 });
+    expect(await runPushTick(f.ports, t.tick, DAY)).toEqual({ held: 2, sent: 1, dropped: 1, receipts: 0, gone: 0, cleaned: 2, digestsChecked: 0, digestsSent: 0 });
   });
 
   it('removes gone addresses from the receipts and deletes answered or old tickets', async () => {
@@ -422,9 +422,9 @@ describe('handlePushSettings', () => {
 
   it('reads with an empty request and changes only the switches given', async () => {
     const d = deps();
-    expect(await handlePushSettings('u1', {}, d)).toEqual({ settings: DEFAULT_PUSH_SETTINGS });
+    expect(await handlePushSettings('u1', {}, d)).toEqual({ settings: DEFAULT_PUSH_SETTINGS, assistantDigest: false });
     expect(d.update).not.toHaveBeenCalled();
-    expect(await handlePushSettings('u1', { summaries: false }, d)).toEqual({ settings: { assistant: true, guests: true, summaries: false, quietHours: true } });
+    expect(await handlePushSettings('u1', { summaries: false }, d)).toEqual({ settings: { assistant: true, guests: true, summaries: false, quietHours: true }, assistantDigest: false });
   });
 
   it('refuses a signed-out caller and an unknown field', async () => {

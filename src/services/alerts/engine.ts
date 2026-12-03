@@ -3,6 +3,7 @@
  * Layer L4: imports core, i18n + format (L1), data barrel (L2). Never imports ./tasks or the auth barrel.
  */
 import { assistantNeedsYou } from '../matters/assistantNotifications';
+import { serverDigestActive } from '../push/digestFlag';
 import type { FormatOptions, TranslateFn } from '../../core/contracts';
 import { appEvents } from '../../core/events';
 import { createLogger } from '../../core/logger';
@@ -77,8 +78,9 @@ export const briefingScheduler: BriefingScheduler = createBriefingScheduler({
   events: appEvents,
   appState: createAppStatePort(),
   deviceTimeZone: getDeviceTimeZone,
-  // A5: the executive assistant's line from its last morning digest
-  assistantNeedsYou: () => assistantNeedsYou(),
+  // A5: the executive assistant's line from its last morning digest. A8: left out while the
+  // server sends the morning digest push (the same line, fresh, at the same time)
+  assistantNeedsYou: async () => ((await serverDigestActive()) ? null : assistantNeedsYou()),
 });
 
 /**

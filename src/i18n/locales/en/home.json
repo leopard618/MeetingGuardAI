@@ -128,6 +128,7 @@
     "assistant_one": "The AI assistant needs you for 1 thing.",
     "assistant_other": "The AI assistant needs you for {{count}} things.",
     "openAssistant": "Open the assistant",
+    "assistantTitle": "Requests",
     "goToDay": "Go to my day"
   }
 }

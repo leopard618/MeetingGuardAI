@@ -21,6 +21,7 @@ import { createLogger } from '../../core/logger';
 import { env } from '../../config/env';
 import { functions } from '../../config/firebase';
 import { i18n } from '../../i18n';
+import { rememberServerDigest } from './digestFlag';
 
 const log = createLogger('push');
 
@@ -88,5 +89,8 @@ export function startPushPhone(options: PushPhoneOptions = {}): () => void {
 export async function callPushSettings(patch: PushSettingsRequest = {}): Promise<PushSettingsValue> {
   if (!functions) throw new Error('not configured');
   const result = await httpsCallable(functions, CALLABLES.pushSettings, { timeout: 15_000 })(patch);
-  return pushSettingsResponseSchema.parse(result.data).settings;
+  const parsed = pushSettingsResponseSchema.parse(result.data);
+  // A8: the assistant switch turns the morning digest push on or off at once (./digestFlag.ts)
+  await rememberServerDigest(parsed.assistantDigest === true);
+  return parsed.settings;
 }

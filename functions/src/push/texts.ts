@@ -17,6 +17,7 @@ export const PUSH_KINDS = [
   'guest_proposed',
   'summary_arrived',
   'summary_inbox',
+  'digest',
 ] as const;
 export type PushKind = (typeof PUSH_KINDS)[number];
 
@@ -27,6 +28,9 @@ export interface PushParams {
   guest?: string;
   meeting?: string;
   when?: string;
+  /** digest: how many things wait for the user, and how many requests moved since yesterday ("0" = none). */
+  needs?: string;
+  moved?: string;
 }
 
 type Template = (p: Required<Record<keyof PushParams, string>>) => string;
@@ -42,6 +46,14 @@ const HEADINGS: Readonly<Record<AppLanguage, { requests: string; guests: string;
 const A_GUEST: Readonly<Record<AppLanguage, string>> = { en: 'A guest', es: 'Un invitado', pt: 'Um convidado', fr: 'Un invité', de: 'Ein Gast' };
 const YOUR_MEETING: Readonly<Record<AppLanguage, string>> = { en: 'your meeting', es: 'tu reunión', pt: 'sua reunião', fr: 'votre réunion', de: 'Ihren Termin' };
 
+/** The digest's two sentences; a count of 0 leaves its sentence out. */
+function digestBody(p: Required<Record<keyof PushParams, string>>, needsText: string, movedText: string): string {
+  const parts: string[] = [];
+  if (p.needs !== '0') parts.push(needsText.replace('{n}', p.needs));
+  if (p.moved !== '0') parts.push(movedText.replace('{m}', p.moved));
+  return parts.join(' ');
+}
+
 const BODIES: Readonly<Record<AppLanguage, Readonly<Record<PushKind, Template>>>> = {
   en: {
     needs_you: (p) => `${p.title}: your answer is needed.`,
@@ -54,6 +66,7 @@ const BODIES: Readonly<Record<AppLanguage, Readonly<Record<PushKind, Template>>>
     guest_proposed: (p) => `${p.guest} proposed ${p.when} for ${p.meeting}.`,
     summary_arrived: (p) => `The summary of ${p.meeting} arrived.`,
     summary_inbox: () => 'A meeting summary arrived. Choose its meeting.',
+    digest: (p) => digestBody(p, 'Waiting for you: {n}.', 'Updates since yesterday: {m}.'),
   },
   es: {
     needs_you: (p) => `${p.title}: necesita tu respuesta.`,
@@ -66,6 +79,7 @@ const BODIES: Readonly<Record<AppLanguage, Readonly<Record<PushKind, Template>>>
     guest_proposed: (p) => `${p.guest} propuso ${p.when} para ${p.meeting}.`,
     summary_arrived: (p) => `Llegó el resumen de ${p.meeting}.`,
     summary_inbox: () => 'Llegó un resumen de reunión. Elige su reunión.',
+    digest: (p) => digestBody(p, 'Esperan tu respuesta: {n}.', 'Novedades desde ayer: {m}.'),
   },
   pt: {
     needs_you: (p) => `${p.title}: precisa da sua resposta.`,
@@ -78,6 +92,7 @@ const BODIES: Readonly<Record<AppLanguage, Readonly<Record<PushKind, Template>>>
     guest_proposed: (p) => `${p.guest} propôs ${p.when} para ${p.meeting}.`,
     summary_arrived: (p) => `Chegou o resumo de ${p.meeting}.`,
     summary_inbox: () => 'Chegou um resumo de reunião. Escolha a reunião.',
+    digest: (p) => digestBody(p, 'Aguardam sua resposta: {n}.', 'Novidades desde ontem: {m}.'),
   },
   fr: {
     needs_you: (p) => `${p.title} : votre réponse est attendue.`,
@@ -90,6 +105,7 @@ const BODIES: Readonly<Record<AppLanguage, Readonly<Record<PushKind, Template>>>
     guest_proposed: (p) => `${p.guest} propose ${p.when} pour ${p.meeting}.`,
     summary_arrived: (p) => `Le compte rendu de ${p.meeting} est arrivé.`,
     summary_inbox: () => 'Un compte rendu est arrivé. Choisissez sa réunion.',
+    digest: (p) => digestBody(p, 'En attente de votre réponse : {n}.', 'Nouveautés depuis hier : {m}.'),
   },
   de: {
     needs_you: (p) => `${p.title}: Ihre Antwort wird gebraucht.`,
@@ -102,6 +118,7 @@ const BODIES: Readonly<Record<AppLanguage, Readonly<Record<PushKind, Template>>>
     guest_proposed: (p) => `${p.guest} schlägt ${p.when} für ${p.meeting} vor.`,
     summary_arrived: (p) => `Die Zusammenfassung von ${p.meeting} ist da.`,
     summary_inbox: () => 'Eine Besprechungszusammenfassung ist da. Wählen Sie den Termin.',
+    digest: (p) => digestBody(p, 'Warten auf Ihre Antwort: {n}.', 'Neu seit gestern: {m}.'),
   },
 };
 
@@ -135,6 +152,11 @@ export function cleanPart(value: string | null | undefined, max = 80): string {
   return text.length > max ? `${text.slice(0, max - 3).trimEnd()}...` : text;
 }
 
+/** A count as digits ("0" when absent or not a count). */
+function countPart(value: string | undefined): string {
+  return value !== undefined && /^\d{1,4}$/.test(value) ? String(Number(value)) : '0';
+}
+
 export function headingFor(kind: PushKind, language: AppLanguage): string {
   const headings = HEADINGS[language];
   if (kind.startsWith('guest_')) return headings.guests;
@@ -150,6 +172,8 @@ export function renderPush(kind: PushKind, params: PushParams, language: AppLang
     guest: cleanPart(params.guest) || A_GUEST[language],
     meeting: cleanPart(params.meeting) || YOUR_MEETING[language],
     when: params.when ? formatWhen(params.when, timeZone, language) : '',
+    needs: countPart(params.needs),
+    moved: countPart(params.moved),
   };
   return { title: headingFor(kind, language), body: BODIES[language][kind](filled) };
 }

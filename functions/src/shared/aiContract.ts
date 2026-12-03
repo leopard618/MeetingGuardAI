@@ -1120,7 +1120,12 @@ export const registerPushDeviceRequestSchema = z.object({
 export type RegisterPushDeviceRequest = z.infer<typeof registerPushDeviceRequestSchema>;
 export const unregisterPushDeviceRequestSchema = z.object({ installationId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/) });
 export type UnregisterPushDeviceRequest = z.infer<typeof unregisterPushDeviceRequestSchema>;
-export const pushDeviceResponseSchema = z.object({ ok: z.literal(true) });
+/**
+ * `assistantDigest` (optional): the server sends this account the morning digest push (push on, the
+ * pilot list, the assistant switch, Requests on), so the phone leaves the assistant line out of its
+ * own daily briefing. Absent (an older server) = false.
+ */
+export const pushDeviceResponseSchema = z.object({ ok: z.literal(true), assistantDigest: z.boolean().optional() });
 export type PushDeviceResponse = z.infer<typeof pushDeviceResponseSchema>;
 /**
  * A8: the user's push switches (all phones of the account). quietHours: hold pushes from 21:00 to 7:00
@@ -1132,7 +1137,7 @@ export const pushSettingsRequestSchema = z
   .object({ assistant: z.boolean().optional(), guests: z.boolean().optional(), summaries: z.boolean().optional(), quietHours: z.boolean().optional() })
   .strict();
 export type PushSettingsRequest = z.infer<typeof pushSettingsRequestSchema>;
-export const pushSettingsResponseSchema = z.object({ settings: pushSettingsSchema });
+export const pushSettingsResponseSchema = z.object({ settings: pushSettingsSchema, assistantDigest: z.boolean().optional() });
 export type PushSettingsResponse = z.infer<typeof pushSettingsResponseSchema>;
 
 // M14: guest invitation links (functions/src/guests). One link per meeting, a 256-bit random

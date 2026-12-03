@@ -17,7 +17,9 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
 
-import { Card, MGButton } from '../../components/ui';
+import { Card } from '../../components/ui';
+import { env } from '../../config/env';
+import { toBaseLanguage } from '../../core/aiContract';
 import type { RootStackParamList } from '../../core/contracts';
 import { errorMessageKey, toAppError } from '../../core/errors';
 import { createLogger } from '../../core/logger';
@@ -26,6 +28,7 @@ import type { Meeting, Task } from '../../core/types';
 import { useLanguage, useT } from '../../i18n';
 import { useAuth } from '../../services/auth';
 import { useMeetings, useTasks } from '../../services/data';
+import { matterService } from '../../services/matters';
 import { spacing, typography, useAppTheme } from '../../theme';
 import { weekStartForLanguage, type InsightContext } from '../insights/meetingInsights';
 import { displayWindowForDays, expandMeetingsForDisplay } from '../meetings/occurrences';
@@ -33,6 +36,7 @@ import { ScreenBody } from '../shared/Section';
 import { capitalizeFirst } from '../shared/text';
 import { useFormatters } from '../shared/useFormatters';
 import { useLiveNow } from '../shared/useLiveNow';
+import { GoodMorningAssistantCard } from './GoodMorningAssistantCard';
 import { buildTodayTimeline, dayPeriodOf, firstNameOf, type TimelineItem } from './homeModel';
 import { TasksTodayCard } from './TasksTodayCard';
 import { TodayTimelineRow } from './TodayTimelineRow';
@@ -114,14 +118,13 @@ export function GoodMorningScreen({ navigation, route }: Props): ReactElement {
 
       <TasksTodayCard tasks={tasks} now={now} deviceZone={timeZone} fmt={fmt} onToggle={completeTask} onOpenTasks={() => navigation.navigate('Tasks')} style={styles.card} />
 
-      {assistant > 0 ? (
-        <Card style={styles.card} testID="good-morning-assistant">
-          <Text variant="bodyLarge">{t('home:goodMorning.assistant', { count: assistant })}</Text>
-          <MGButton variant="tonal" icon="robot-outline" style={styles.cardAction} onPress={() => navigation.navigate('Matters')} testID="good-morning-assistant-open">
-            {t('home:goodMorning.openAssistant')}
-          </MGButton>
-        </Card>
-      ) : null}
+      <GoodMorningAssistantCard
+        // A8: the digest itself in builds with Requests; else the briefing's count as before
+        {...(env.mattersEnabled && authUser ? { load: () => matterService.digest(toBaseLanguage(language), timeZone) } : {})}
+        fallbackCount={assistant}
+        onOpen={(matterId) => navigation.navigate('Matters', matterId ? { matterId } : undefined)}
+        style={styles.card}
+      />
     </ScreenBody>
   );
 }
@@ -139,9 +142,5 @@ const styles = StyleSheet.create({
   },
   card: {
     marginBottom: spacing.lg,
-  },
-  cardAction: {
-    marginTop: spacing.md,
-    alignSelf: 'flex-start',
   },
 });

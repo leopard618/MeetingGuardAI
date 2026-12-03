@@ -128,6 +128,7 @@
     "assistant_one": "Der KI-Assistent braucht Sie für 1 Sache.",
     "assistant_other": "Der KI-Assistent braucht Sie für {{count}} Sachen.",
     "openAssistant": "Assistent öffnen",
+    "assistantTitle": "Aufträge",
     "goToDay": "Zu meinem Tag"
   }
 }

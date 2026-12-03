@@ -82,6 +82,8 @@ jest.mock('../../screens/notes/NotesScreen', () => ({ NotesScreen: mockScreen('N
 jest.mock('../../screens/attachments/MeetingAttachmentsSection', () => ({ MeetingAttachmentsSection: () => null }));
 // The real meeting details read the alert engine (1.7.1 Stop reminders); expo-notifications is not loaded here.
 jest.mock('../../services/alerts', () => ({ alertEngine: { isStopped: () => false, stopReminders: jest.fn() } }));
+// A8: the Good morning screen reads the assistant digest through the matter service (firebase/functions)
+jest.mock('../../services/matters', () => ({ matterService: { digest: jest.fn() } }));
 jest.mock('../../screens/settings/SettingsScreen', () => ({ SettingsScreen: mockScreen('Settings').default }));
 jest.mock('../../screens/settings/WhatsAppConnectScreen', () => ({ WhatsAppConnectScreen: mockScreen('WhatsAppConnect').default }));
 // M10: the summary screens, and the section the real MeetingDetails screen renders.

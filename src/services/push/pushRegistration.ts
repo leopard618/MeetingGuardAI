@@ -7,7 +7,8 @@
  *   never asks; the alarms ask), the token goes to registerPushDevice with a random installation
  *   id, the platform, the app version and the app language;
  * - only when something changed (account, token, language, version) or the last call is older
- *   than RESEND_MS, so the server keeps a fresh time without a call on every open;
+ *   than RESEND_MS, so the server keeps a fresh time without a call on every open; the answer
+ *   says whether the server sends the morning digest push (./digestFlag.ts);
  * - again after a language change in the session (the server writes in the phone's language);
  * - on sign-out, unregisterPushDevice removes this phone from the account. That runs as a session
  *   cleanup hook, before the sign-out ends the Firebase session, and never holds it up for long.
@@ -21,6 +22,7 @@ import { Platform } from 'react-native';
 
 import {
   CALLABLES,
+  pushDeviceResponseSchema,
   registerPushDeviceRequestSchema,
   type AppLanguage,
   type RegisterPushDeviceRequest,
@@ -32,9 +34,10 @@ import { env } from '../../config/env';
 import { functions } from '../../config/firebase';
 import { getLanguage } from '../../i18n';
 import { registerSessionCleanup } from '../auth/authService';
+import { rememberServerDigest } from './digestFlag';
 
-/** A registration older than this is sent again even when nothing changed. */
-const RESEND_MS = 7 * 24 * 3_600_000;
+/** A registration older than this is sent again even when nothing changed (daily: the digest flag stays fresh). */
+const RESEND_MS = 24 * 3_600_000;
 export const PUSH_REGISTER_DELAY_MS = 20_000;
 /** The sign-out waits at most this long for unregisterPushDevice. */
 export const PUSH_UNREGISTER_TIMEOUT_MS = 5_000;
@@ -57,7 +60,9 @@ export interface PushRegistrationDeps {
   /** The Expo push token of this phone; throws when there is none (no project id, no Firebase on Android). */
   getToken(): Promise<string>;
   language(): AppLanguage;
-  register(request: RegisterPushDeviceRequest): Promise<void>;
+  /** Returns whether the server sends the morning digest push to this account. */
+  register(request: RegisterPushDeviceRequest): Promise<boolean>;
+  rememberDigest?: (active: boolean) => Promise<void>;
   unregister(request: UnregisterPushDeviceRequest): Promise<void>;
   storage: Pick<typeof AsyncStorage, 'getItem' | 'setItem'>;
   now: () => number;
@@ -114,8 +119,9 @@ export async function registerPushDeviceOnce(deps: PushRegistrationDeps, uid: st
     const hash = hashOf(request, uid);
     const now = deps.now();
     if (state.uid === uid && state.lastHash === hash && state.lastAt !== null && now - state.lastAt < RESEND_MS) return false;
-    await deps.register(request);
+    const digest = await deps.register(request);
     await writeState(deps, { installationId: state.installationId, uid, lastHash: hash, lastAt: now });
+    if (deps.rememberDigest) await deps.rememberDigest(digest);
     return true;
   } catch {
     return false;
@@ -138,6 +144,7 @@ export async function unregisterPushDeviceOnce(deps: PushRegistrationDeps, uid: 
       if (timer !== null) clearTimeout(timer);
     }
     await writeState(deps, { installationId: state.installationId, uid: null, lastHash: null, lastAt: null });
+    if (deps.rememberDigest) await deps.rememberDigest(false);
     return true;
   } catch {
     return false;
@@ -164,8 +171,11 @@ function liveDeps(): PushRegistrationDeps {
     language: getLanguage,
     async register(request) {
       if (!functions) throw new Error('not configured');
-      await httpsCallable(functions, CALLABLES.registerPushDevice, { timeout: 15_000 })(request);
+      const result = await httpsCallable(functions, CALLABLES.registerPushDevice, { timeout: 15_000 })(request);
+      const parsed = pushDeviceResponseSchema.safeParse(result.data);
+      return parsed.success && parsed.data.assistantDigest === true;
     },
+    rememberDigest: (active) => rememberServerDigest(active),
     async unregister(request) {
       if (!functions) throw new Error('not configured');
       await httpsCallable(functions, CALLABLES.unregisterPushDevice, { timeout: PUSH_UNREGISTER_TIMEOUT_MS })(request);

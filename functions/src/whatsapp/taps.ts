@@ -15,7 +15,8 @@ import { MAX_TEXT_CHARS, type WhatsappSender } from './send';
 import { hourMinute, parseTap, type TapAction } from './templates';
 import { fill, outboundTexts } from './outboundTexts';
 import { newSend, type OutboundStore, type SendRecord, type SendStatus } from './outboundStore';
-import { renderDayList, userZone, type OutboundReader } from './outbound';
+import { assistantDayBlock, renderDayList, userZone, type AssistantDayDigest, type OutboundReader } from './outbound';
+import { formatWhen } from '../push/texts';
 
 export interface TapDeps {
   store: OutboundStore;
@@ -60,6 +61,17 @@ export async function handleTap(payload: string, phone: string, uid: string, lan
   return route(tap.action, send, phone, uid, language, deps);
 }
 
+/** A8: the Requests digest, or null (Requests off, or it could not be read: the list goes out without it). */
+async function assistantDigestOf(deps: TapDeps, uid: string, language: AppLanguage, zone: string): Promise<AssistantDayDigest | null> {
+  if (!deps.reader.assistantDigest) return null;
+  try {
+    return await deps.reader.assistantDigest(uid, language, zone);
+  } catch (error) {
+    logger.warn('whatsapp.day_digest_failed', { uid, errorName: error instanceof Error ? error.name : typeof error });
+    return null;
+  }
+}
+
 async function route(action: TapAction, send: SendRecord, phone: string, uid: string, language: AppLanguage, deps: TapDeps): Promise<TapResult> {
   const texts = outboundTexts(language);
   const now = deps.now();
@@ -71,7 +83,11 @@ async function route(action: TapAction, send: SendRecord, phone: string, uid: st
       const zone = userZone(record, prefs) ?? 'UTC';
       const date = send.target.date ?? todayInZone(zone, now);
       const range = dayRangeUtc(date, zone);
-      const [items, tasks] = await Promise.all([deps.reader.dayItems(uid, range.from, range.to), deps.reader.openTasks(uid)]);
+      const [items, tasks, digest] = await Promise.all([
+        deps.reader.dayItems(uid, range.from, range.to),
+        deps.reader.openTasks(uid),
+        assistantDigestOf(deps, uid, language, zone),
+      ]);
       const blocks: string[] = [];
       const seen = new Set<string>();
       for (const item of items) {
@@ -96,6 +112,7 @@ async function route(action: TapAction, send: SendRecord, phone: string, uid: st
         tasks,
         texts: { header: texts.dayHeader, empty: texts.dayEmpty, tasksHeader: texts.dayTasksHeader, dueAt: texts.taskDueAt, overdue: texts.taskOverdue, more: texts.more },
         maxChars: MAX_TEXT_CHARS,
+        assistantBlock: assistantDayBlock(digest, { header: texts.dayAssistantHeader, waiting: texts.dayAssistantWaiting }, (iso) => formatWhen(iso, zone, language)),
       });
       await say(deps, phone, text);
       return { handled: true };

@@ -792,4 +792,8 @@ export const PUSH_RULES = {
   logDays: 30,
   /** Rows one pushTick handles per job (held pushes, tickets, clean-up). */
   tickBatch: 300,
+  /** The morning digest goes out at most this long after the briefing time (pushTick runs every 15). */
+  digestGraceMinutes: 30,
+  /** The briefing time is read again at least this often, so a changed time counts the same day. */
+  digestRecheckHours: 6,
 } as const;

@@ -75,6 +75,8 @@ export const GLOBAL_STORAGE_KEYS = {
   mapsApp: 'mg:device:maps.app',
   /** A8: random installation id and the last push address registration (account, hash, time). Owner: push. */
   pushDevice: 'mg:device:push.device',
+  /** A8: whether the server sends the morning digest push (and when it said so). Owner: push. */
+  pushDigest: 'mg:device:push.digest',
 } as const;
 
 /** Per-user key names; full key = `mg:{uid}:{name}`. Wiped on sign-out (prefix delete). */

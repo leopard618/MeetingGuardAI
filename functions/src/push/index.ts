@@ -10,7 +10,8 @@
  * - matterEventPush: a new event of an assistant matter (Sven's code writes it, unchanged).
  * - guestAnswerPush: a guest answered a reply link (M14).
  * - summaryPush: a meeting summary arrived (M10).
- * - pushTick: every 15 minutes, held pushes, receipts, clean-up.
+ * - pushTick: every 15 minutes, held pushes, receipts, clean-up, and the morning digests
+ *   (./morning.ts; the digest counts come from Sven's buildDigest through matters/index.ts).
  */
 import * as logger from 'firebase-functions/logger';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/firestore';
@@ -19,6 +20,7 @@ import { onSchedule } from 'firebase-functions/scheduler';
 
 import { EXPO_ACCESS_TOKEN, FUNCTIONS_REGION, PUSH_ENABLED, PUSH_PILOT_UIDS } from '../config';
 import { adminDb } from '../firebase';
+import { assistantDigestFor, mattersOnFor } from './assistantDigest';
 import {
   pushSettingsRequestSchema,
   registerPushDeviceRequestSchema,
@@ -26,7 +28,7 @@ import {
   type PushDeviceResponse,
   type PushSettingsResponse,
 } from '../shared/aiContract';
-import { intentForGuestResponse, intentForMatterEvent, intentForSummary, type PushIntent } from './decide';
+import { intentForGuestResponse, intentForMatterEvent, intentForSummary, pilotAllows, type PushIntent } from './decide';
 import { deliverPush, type PushPorts, type PushSettings } from './deliver';
 import { firestorePushDeviceStore, type PushDeviceStore } from './devices';
 import { getReceipts, sendPushes } from './expo';
@@ -36,6 +38,21 @@ import { runPushTick } from './tick';
 export interface PushCallableDeps {
   store: PushDeviceStore;
   now: () => Date;
+  /** Starts the morning digest schedule of the account (absent in tests that do not need it). */
+  startDigest?: (uid: string, nowIso: string) => Promise<void>;
+  /** Whether the server sends this account the morning digest push. */
+  digestActive?: (uid: string) => Promise<boolean>;
+}
+
+/** The answer's digest flag; a failed read says false (the phone then keeps its own line). */
+async function digestFlag(uid: string, digestActive: ((uid: string) => Promise<boolean>) | undefined): Promise<boolean> {
+  if (!digestActive) return false;
+  try {
+    return await digestActive(uid);
+  } catch (error) {
+    logger.warn('push.digest_flag_failed', { uid, errorName: error instanceof Error ? error.name : typeof error });
+    return false;
+  }
 }
 
 export async function handleRegisterPushDevice(uid: string | null, data: unknown, deps: PushCallableDeps): Promise<PushDeviceResponse> {
@@ -43,12 +60,14 @@ export async function handleRegisterPushDevice(uid: string | null, data: unknown
   const parsed = registerPushDeviceRequestSchema.safeParse(data ?? {});
   if (!parsed.success) throw new HttpsError('invalid-argument', 'Invalid registerPushDevice request.');
   try {
-    await deps.store.register(uid, parsed.data, deps.now().toISOString());
+    const nowIso = deps.now().toISOString();
+    await deps.store.register(uid, parsed.data, nowIso);
+    if (deps.startDigest) await deps.startDigest(uid, nowIso);
   } catch (error) {
     logger.error('push.register_failed', { uid, errorName: error instanceof Error ? error.name : typeof error });
     throw new HttpsError('internal', 'The push address could not be saved. Please try again.');
   }
-  return { ok: true };
+  return { ok: true, assistantDigest: await digestFlag(uid, deps.digestActive) };
 }
 
 export async function handleUnregisterPushDevice(uid: string | null, data: unknown, deps: PushCallableDeps): Promise<PushDeviceResponse> {
@@ -66,8 +85,16 @@ export async function handleUnregisterPushDevice(uid: string | null, data: unkno
 
 const OPTIONS = { region: FUNCTIONS_REGION, enforceAppCheck: false, timeoutSeconds: 15, memory: '256MiB', maxInstances: 10 } as const;
 
+/** Push on, the pilot list, the assistant switch and Requests on for the account. */
+async function liveDigestActive(uid: string): Promise<boolean> {
+  if (!PUSH_ENABLED.value() || !pilotAllows(PUSH_PILOT_UIDS.value(), uid)) return false;
+  if (!(await firestorePushStore(adminDb()).settings(uid)).assistant) return false;
+  return mattersOnFor(uid);
+}
+
 function liveDeps(): PushCallableDeps {
-  return { store: firestorePushDeviceStore(adminDb()), now: () => new Date() };
+  const store = firestorePushStore(adminDb());
+  return { store: firestorePushDeviceStore(adminDb()), now: () => new Date(), startDigest: store.startDigestSchedule, digestActive: liveDigestActive };
 }
 
 export const registerPushDevice = onCall(OPTIONS, (request) => handleRegisterPushDevice(request.auth?.uid ?? null, request.data, liveDeps()));
@@ -80,6 +107,7 @@ export interface PushSettingsDeps {
   read(uid: string): Promise<PushSettings>;
   update(uid: string, patch: Partial<PushSettings>, nowIso: string): Promise<PushSettings>;
   now: () => Date;
+  digestActive?: (uid: string) => Promise<boolean>;
 }
 
 export async function handlePushSettings(uid: string | null, data: unknown, deps: PushSettingsDeps): Promise<PushSettingsResponse> {
@@ -89,7 +117,7 @@ export async function handlePushSettings(uid: string | null, data: unknown, deps
   const patch: Partial<PushSettings> = Object.fromEntries(Object.entries(parsed.data).filter(([, value]) => typeof value === 'boolean'));
   try {
     const settings = Object.keys(patch).length === 0 ? await deps.read(uid) : await deps.update(uid, patch, deps.now().toISOString());
-    return { settings };
+    return { settings, assistantDigest: settings.assistant && (await digestFlag(uid, deps.digestActive)) };
   } catch (error) {
     logger.error('push.settings_failed', { uid, errorName: error instanceof Error ? error.name : typeof error });
     throw new HttpsError('internal', 'The notification settings could not be saved. Please try again.');
@@ -98,7 +126,12 @@ export async function handlePushSettings(uid: string | null, data: unknown, deps
 
 export const pushSettings = onCall(OPTIONS, (request) => {
   const store = firestorePushStore(adminDb());
-  return handlePushSettings(request.auth?.uid ?? null, request.data, { read: store.settings, update: store.updateSettings, now: () => new Date() });
+  return handlePushSettings(request.auth?.uid ?? null, request.data, {
+    read: store.settings,
+    update: store.updateSettings,
+    now: () => new Date(),
+    digestActive: liveDigestActive,
+  });
 });
 
 // ---- the senders ---------------------------------------------------------------------------------
@@ -208,6 +241,15 @@ export const pushTick = onSchedule(
         removeTokenHash: devices.removeTokenHash,
         deleteTicket: store.deleteTicket,
         cleanUp: store.cleanUp,
+        digests: {
+          due: store.dueDigests,
+          briefing: store.briefing,
+          counts: async (uid, timeZone) => {
+            const digest = await assistantDigestFor(uid, 'en', timeZone);
+            return digest === null ? null : { needsYou: digest.needsYou, moved: digest.sections.moved.length };
+          },
+          setNext: store.setDigestNext,
+        },
       },
       new Date(),
     );

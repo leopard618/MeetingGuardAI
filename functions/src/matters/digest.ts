@@ -34,7 +34,13 @@ export function handleMatterDigest(callerIn: MatterCaller | null, data: unknown,
   });
 }
 
-export async function buildDigest(uid: string, language: Language, timeZone: string, deps: MatterDeps): Promise<MatterDigestResponse> {
+// A8 (Dusko): only the stores it reads, so the morning push and WhatsApp can build it too
+export async function buildDigest(
+  uid: string,
+  language: Language,
+  timeZone: string,
+  deps: Pick<MatterDeps, 'now' | 'store' | 'watches' | 'prefs'>,
+): Promise<MatterDigestResponse> {
   const now = deps.now();
   const nowMs = now.getTime();
   const sinceIso = new Date(nowMs - DAY_MS).toISOString();

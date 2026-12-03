@@ -13,6 +13,10 @@ export interface OutboundTexts {
   dayHeader: string;
   dayEmpty: string;
   dayTasksHeader: string;
+  /** A8: the Requests block of "See my day" (users with Requests on). */
+  dayAssistantHeader: string;
+  /** {count} */
+  dayAssistantWaiting: string;
   /** A task line suffix: {time}. */
   taskDueAt: string;
   taskOverdue: string;
@@ -37,6 +41,8 @@ const EN: OutboundTexts = {
   dayHeader: 'Your day ({date}):',
   dayEmpty: 'No meetings today.',
   dayTasksHeader: 'Tasks:',
+  dayAssistantHeader: 'Requests:',
+  dayAssistantWaiting: 'Waiting for your answer: {count}',
   taskDueAt: 'due {time}',
   taskOverdue: 'overdue',
   more: 'and {count} more in the app',
@@ -57,6 +63,8 @@ const ES: OutboundTexts = {
   dayHeader: 'Tu día ({date}):',
   dayEmpty: 'Hoy no tienes reuniones.',
   dayTasksHeader: 'Tareas:',
+  dayAssistantHeader: 'Encargos:',
+  dayAssistantWaiting: 'Esperan tu respuesta: {count}',
   taskDueAt: 'para las {time}',
   taskOverdue: 'vencida',
   more: 'y {count} más en la app',
@@ -77,6 +85,8 @@ const PT: OutboundTexts = {
   dayHeader: 'Seu dia ({date}):',
   dayEmpty: 'Nenhuma reunião hoje.',
   dayTasksHeader: 'Tarefas:',
+  dayAssistantHeader: 'Pedidos:',
+  dayAssistantWaiting: 'Aguardam sua resposta: {count}',
   taskDueAt: 'até {time}',
   taskOverdue: 'atrasada',
   more: 'e mais {count} no app',
@@ -97,6 +107,8 @@ const FR: OutboundTexts = {
   dayHeader: 'Votre journée ({date}):',
   dayEmpty: "Aucune réunion aujourd'hui.",
   dayTasksHeader: 'Tâches:',
+  dayAssistantHeader: 'Demandes :',
+  dayAssistantWaiting: 'En attente de votre réponse : {count}',
   taskDueAt: 'pour {time}',
   taskOverdue: 'en retard',
   more: "et {count} de plus dans l'application",
@@ -117,6 +129,8 @@ const DE: OutboundTexts = {
   dayHeader: 'Ihr Tag ({date}):',
   dayEmpty: 'Heute keine Meetings.',
   dayTasksHeader: 'Aufgaben:',
+  dayAssistantHeader: 'Aufträge:',
+  dayAssistantWaiting: 'Warten auf Ihre Antwort: {count}',
   taskDueAt: 'fällig {time}',
   taskOverdue: 'überfällig',
   more: 'und {count} weitere in der App',
