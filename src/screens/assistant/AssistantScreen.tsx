@@ -20,6 +20,7 @@ import { Snackbar } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MeetingConfirmationModal } from '../../components/MeetingConfirmationModal';
+import { env } from '../../config/env';
 import { useTheme } from '../../contexts/ThemeContext';
 import { AI_LIMITS, PLAN_AI_LIMITS } from '../../core/aiContract';
 import type { ActionResult, RootStackParamList } from '../../core/contracts';
@@ -66,6 +67,7 @@ function MessageBlock({
   followUpTitle,
   onReview,
   onOpenMeeting,
+  onStartRequest,
 }: {
   message: ChatMessage;
   assistant: AssistantHookResult;
@@ -74,10 +76,11 @@ function MessageBlock({
   followUpTitle: string | null;
   onReview: (actionId: string) => void;
   onOpenMeeting: (meetingId: string) => void;
+  onStartRequest?: (text: string) => void;
 }): ReactElement {
   return (
     <View style={styles.messageBlock}>
-      <MessageBubble message={message} fmt={fmt} palette={palette} followUpTitle={followUpTitle} />
+      <MessageBubble message={message} fmt={fmt} palette={palette} followUpTitle={followUpTitle} onStartRequest={onStartRequest} />
       {message.actionIds.map((actionId) => {
         const state = assistant.actions[actionId];
         if (!state) return null;
@@ -295,6 +298,9 @@ export function AssistantScreen({ navigation, route }: Props): ReactElement {
   };
 
   const openMeeting = (meetingId: string): void => navigation.navigate('MeetingDetails', { meetingId });
+  // A8: a reply that handed a request over opens Requests with it; Requests drafts it and the
+  // user reviews the draft there before anything is sent
+  const openRequest = env.mattersEnabled ? (text: string): void => navigation.navigate('Matters', { request: text }) : undefined;
   const reviewOne = (actionId: string): void => setReviewIds([actionId]);
 
   const confirmReviewed = async (): Promise<void> => {
@@ -330,6 +336,7 @@ export function AssistantScreen({ navigation, route }: Props): ReactElement {
       followUpTitle={followUpTitle}
       onReview={reviewOne}
       onOpenMeeting={openMeeting}
+      onStartRequest={openRequest}
     />
   );
 

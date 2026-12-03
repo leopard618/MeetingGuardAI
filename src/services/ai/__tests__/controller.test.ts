@@ -47,7 +47,9 @@ function fakeSession(initialUid: string | null = UID): SessionSource & { emit(ui
   };
 }
 
-function setup(options: { replies?: (AssistantResponse | Error | Deferred<AssistantResponse>)[]; initialUid?: string | null } = {}) {
+function setup(
+  options: { replies?: (AssistantResponse | Error | Deferred<AssistantResponse>)[]; initialUid?: string | null; requestsEnabled?: boolean } = {},
+) {
   const replies = [...(options.replies ?? [])];
   const requests: AssistantRequest[] = [];
   const client: AssistantClient = {
@@ -89,6 +91,7 @@ function setup(options: { replies?: (AssistantResponse | Error | Deferred<Assist
     store,
     session,
     getContext: () => ({ language: 'es', timezone: 'Europe/Madrid', now: new Date('2030-03-10T09:00:00.000Z') }),
+    ...(options.requestsEnabled !== undefined ? { requestsEnabled: () => options.requestsEnabled === true } : {}),
   });
   return { controller, client, executor, storage, store, session, requests };
 }
@@ -297,6 +300,33 @@ describe('assistant controller', () => {
     expect(results).toHaveLength(2);
     expect(executor.execute.mock.calls.map(([action]) => (action as AiAction).type)).toEqual(['create_meeting', 'share_meeting']);
     expect(controller.getSnapshot().thread.actions[ids[3]!]?.status).toBe('rejected');
+  });
+
+  it('A8: says it can open Requests only in a build that can, and keeps the handed-over request', async () => {
+    const off = setup();
+    await flush();
+    await off.controller.send('Email Carlos');
+    expect(off.requests[0]).not.toHaveProperty('requestsEnabled');
+
+    const text = 'Email carlos@example.com to find a time next week';
+    const on = setup({ requestsEnabled: true, replies: [response({ reply: 'Open it in Requests.', startRequest: { text } })] });
+    await flush();
+    await on.controller.send(text);
+    expect(on.requests[0]!.requestsEnabled).toBe(true);
+    const reply = on.controller.getSnapshot().thread.messages[1]!;
+    expect(reply.startRequest).toBe(text);
+
+    // it survives a restart (the stored thread keeps it)
+    await flush();
+    const restored = await createThreadStore(on.storage).load(UID);
+    expect(restored.messages[1]!.startRequest).toBe(text);
+  });
+
+  it('A8: a reply without a handed-over request carries none', async () => {
+    const { controller } = setup({ requestsEnabled: true, replies: [response({ reply: 'Sure' })] });
+    await flush();
+    await controller.send('What do I have today?');
+    expect(controller.getSnapshot().thread.messages[1]).not.toHaveProperty('startRequest');
   });
 
   it('sends the pending proposal briefs with the next chat message (v4)', async () => {

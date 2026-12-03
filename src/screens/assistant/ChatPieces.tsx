@@ -79,11 +79,14 @@ export function MessageBubble({
   fmt,
   palette,
   followUpTitle,
+  onStartRequest,
 }: {
   message: ChatMessage;
   fmt: AssistantFormatter;
   palette: AssistantPalette;
   followUpTitle: string | null;
+  /** A8: opens Requests with the request the reply handed over (absent = no button). */
+  onStartRequest?: (text: string) => void;
 }): ReactElement {
   const time = messageTime(fmt, message.createdAt);
   const hasText = message.content.trim().length > 0;
@@ -142,8 +145,44 @@ export function MessageBubble({
             <Text style={[styles.time, styles.timeStart, { color: palette.textMuted }]}>{time}</Text>
           </>
         ) : null}
+        {message.startRequest && onStartRequest ? (
+          <StartRequestButton text={message.startRequest} fmt={fmt} palette={palette} onPress={onStartRequest} testID={`start-request-${message.id}`} />
+        ) : null}
       </View>
     </View>
+  );
+}
+
+/**
+ * A8: the reply handed a request to Requests. Nothing is sent from here: the button opens
+ * Requests with the text, where the user reviews the draft first.
+ */
+function StartRequestButton({
+  text,
+  fmt,
+  palette,
+  onPress,
+  testID,
+}: {
+  text: string;
+  fmt: AssistantFormatter;
+  palette: AssistantPalette;
+  onPress: (text: string) => void;
+  testID: string;
+}): ReactElement {
+  return (
+    <Pressable
+      onPress={() => onPress(text)}
+      hitSlop={SMALL_HIT_SLOP}
+      style={[styles.startRequest, { borderColor: palette.primary }]}
+      accessibilityRole="button"
+      testID={testID}
+    >
+      <MaterialCommunityIcons name="briefcase-outline" size={componentMetrics.iconMeta} color={palette.primary} />
+      <Text style={[styles.chipText, { color: palette.primary }]} maxFontSizeMultiplier={PILL_MAX_FONT_SCALE}>
+        {fmt.t('ai:chat.startRequest')}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -380,6 +419,18 @@ const styles = StyleSheet.create({
   },
   chipText: {
     ...typography.labelL,
+  },
+  startRequest: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: spacing.xs,
+    minHeight: 36,
+    borderWidth: 1,
+    borderRadius: radii.sm,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginTop: spacing.sm,
   },
   errorBox: {
     borderRadius: radii.md,

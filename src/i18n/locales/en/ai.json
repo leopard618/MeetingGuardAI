@@ -10,6 +10,7 @@
     "followUpFor": "Follow-up: {{title}}",
     "followUpGeneric": "Meeting follow-up",
     "notSent": "Not sent",
+    "startRequest": "Open in Requests",
     "retry": "Retry",
     "clear": "Clear conversation",
     "clearTitle": "Clear conversation?",

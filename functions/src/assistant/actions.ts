@@ -21,6 +21,7 @@ import { CONTEXT_WINDOW } from '../config';
 import {
   AI_LIMITS,
   AI_TASK_LIMITS,
+  START_REQUEST_MAX_CHARS,
   aiActionSchema,
   emailSchema,
   httpUrlSchema,
@@ -62,6 +63,7 @@ import {
   listMeetingsArgsSchema,
   listTasksArgsSchema,
   resolvePendingArgsSchema,
+  startRequestArgsSchema,
   shareMeetingArgsSchema,
   suggestRepliesArgsSchema,
   updateMeetingArgsSchema,
@@ -90,6 +92,8 @@ export interface MappingContext {
   /** Concatenated text of the user's own messages. */
   userText: string;
   newActionId?: () => string;
+  /** A8: start_request was offered (chat mode, the client can open Requests). */
+  allowStartRequest?: boolean;
 }
 
 export const DROP_REASONS = [
@@ -111,6 +115,8 @@ export interface MappingResult {
   suggestions: string[];
   /** v4: the model resolved the request's pending proposals (handler gates and applies it). */
   resolution: PendingResolution | null;
+  /** A8: the request to hand to Requests (checked against the user's own words), or null. */
+  startRequest: string | null;
   dropped: Partial<Record<DropReason, number>>;
 }
 
@@ -838,6 +844,27 @@ function actionKey(action: AiAction): string {
   return JSON.stringify(rest);
 }
 
+// A8: addresses and links inside the text handed to Requests
+const EMAIL_IN_TEXT = /[^\s@<>()"',;:]+@[^\s@<>()"',;:]+\.[A-Za-z]{2,}/g;
+const URL_IN_TEXT = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+
+/**
+ * A8: the text for Requests. Dropped when it carries an email address or a link the user did not
+ * type: Requests writes to people, so an address must never come from the model or from meeting
+ * data written by others.
+ */
+function acceptStartRequest(text: string, provenance: Provenance): string {
+  const clipped = clip(text, START_REQUEST_MAX_CHARS);
+  if (clipped.length === 0) return drop('bad_args');
+  for (const email of clipped.match(EMAIL_IN_TEXT) ?? []) {
+    if (!provenance.userTextLower.includes(email.toLowerCase())) drop('bad_args');
+  }
+  for (const url of clipped.match(URL_IN_TEXT) ?? []) {
+    if (acceptTypedUrl(url, provenance) === null) drop('bad_args');
+  }
+  return clipped;
+}
+
 /** Maps the model's tool calls to validated proposals + quick-reply suggestions. */
 /**
  * v7 debrief mode proposes new tasks (and, when the user explicitly asked for one, a follow-up
@@ -858,6 +885,7 @@ export function mapToolCalls(toolCalls: readonly ToolCall[], ctx: MappingContext
   const seen = new Set<string>();
   const suggestions: string[] = [];
   let resolution: PendingResolution | null = null;
+  let startRequest: string | null = null;
   const dropped: Partial<Record<DropReason, number>> = {};
   const count = (reason: DropReason) => {
     dropped[reason] = (dropped[reason] ?? 0) + 1;
@@ -868,6 +896,13 @@ export function mapToolCalls(toolCalls: readonly ToolCall[], ctx: MappingContext
       if (call.name === TOOL_NAMES.resolve) {
         const args = parseArgs(resolvePendingArgsSchema, call.arguments);
         resolution = resolution ?? args.decision;
+        continue;
+      }
+      if (call.name === TOOL_NAMES.startRequest) {
+        // A8: only where it was offered (chat mode, a client that can open Requests)
+        if (ctx.allowStartRequest !== true || ctx.mode !== 'chat') drop('not_allowed');
+        const args = parseArgs(startRequestArgsSchema, call.arguments);
+        startRequest = startRequest ?? acceptStartRequest(args.text, provenance);
         continue;
       }
       if (call.name === TOOL_NAMES.suggest) {
@@ -947,5 +982,5 @@ export function mapToolCalls(toolCalls: readonly ToolCall[], ctx: MappingContext
   // model's tool-call order is not guaranteed. Stable sort: everything else keeps its order.
   const rank = (action: AiAction): number => (action.type === 'create_task' && action.task.meetingActionId !== undefined ? 1 : 0);
   actions.sort((a, b) => rank(a) - rank(b));
-  return { actions, suggestions, resolution, dropped };
+  return { actions, suggestions, resolution, startRequest, dropped };
 }

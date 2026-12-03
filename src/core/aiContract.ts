@@ -68,6 +68,13 @@ import { z } from 'zod';
  * WhatsApp frame (toBaseLanguage maps one to the other). Only assistantRequestSchema.language
  * widens, so the in-app AI chat can answer in pt/fr/de. A 1.6.0 client only sends en/es, and
  * meeting drafts (aiMeetingDraftSchema.language) stay en/es in every response.
+ *
+ * A8 (no version bump, ADDITIVE only): the chat hands requests to Requests. A build that can open
+ * Requests sends `requestsEnabled: true`; only then may the server offer the start_request tool,
+ * and the response may carry `startRequest` (the user's request in their own words). The app
+ * shows a button that opens Requests with that text, where the user reviews the draft before
+ * anything is sent. An old client sends no flag and never receives the field; an old server
+ * strips the unknown request key.
  */
 export const AI_CONTRACT_VERSION = 7;
 
@@ -454,6 +461,8 @@ export const assistantRequestSchema = z
      * Absent = v4 behavior.
      */
     contractVersion: z.number().int().min(1).max(1000).optional(),
+    /** A8, optional: this build can open Requests (the matters flag). See the header note. */
+    requestsEnabled: z.boolean().optional(),
   })
   .refine((r) => (r.mode !== 'followup' && r.mode !== 'debrief') || r.followUpMeetingId !== null, {
     message: 'followUpMeetingId is required in followup and debrief mode',
@@ -764,6 +773,9 @@ export const assistantUsageSchema = z.object({
 });
 export type AssistantUsage = z.infer<typeof assistantUsageSchema>;
 
+/** A8: longest request handed to Requests (= MATTER_LIMITS_CONTRACT.requestChars, defined later). */
+export const START_REQUEST_MAX_CHARS = 2000;
+
 export const assistantResponseSchema = z.object({
   /** Assistant text in the request language. No actions => `actions: []`. */
   reply: z.string().max(AI_LIMITS.maxReplyChars),
@@ -778,6 +790,16 @@ export const assistantResponseSchema = z.object({
    * carries a resolution.
    */
   resolution: z.enum(PENDING_RESOLUTIONS).nullable().optional(),
+  /**
+   * A8, optional: set only when the request said `requestsEnabled` and the user asked the
+   * assistant to contact someone or arrange something with another person. `text` is that
+   * request for Requests; the app offers a button that opens it there and never sends anything
+   * itself.
+   */
+  startRequest: z
+    .object({ text: z.string().trim().min(1).max(START_REQUEST_MAX_CHARS) })
+    .nullable()
+    .optional(),
 });
 export type AssistantResponse = z.infer<typeof assistantResponseSchema>;
 

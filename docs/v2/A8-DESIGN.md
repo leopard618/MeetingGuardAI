@@ -139,6 +139,15 @@ Not push, but on my list since PR #38: request-type sentences in the AI chat go 
 something with another person; the app turns the tool call into that navigation. Only with the
 matters flag on. Shared: both `aiContract.ts` copies (the tool name).
 
+Built (step d): no contract version bump, additive only. The app sends `requestsEnabled: true` in
+chat mode when the build has the matters flag; only then does the server offer `start_request`
+and a "# Requests" prompt section. The response carries `startRequest: { text }` (at most 2000
+characters, the Requests draft limit), dropped when the text holds an email address or a link the
+user did not type. The reply shows an "Open in Requests" button (no automatic jump) that calls
+`navigation.navigate('Matters', { request: text })`; Requests drafts it and the user reviews the
+draft there. The text is kept in the stored chat, so the button survives a restart. The chat
+reply is charged like any other assistant answer.
+
 ## 9. The Assistant subscription
 
 Waits for Francisco's price (TODO item 22 note first). Built on the four live plans and

@@ -43,6 +43,15 @@ jest.mock('../../../services/data', () => ({
 }));
 
 jest.mock('../../../services/ai', () => ({ useAssistant: jest.fn() }));
+// A8: the "Open in Requests" button exists only in builds with the matters flag
+let mockMattersEnabled = false;
+jest.mock('../../../config/env', () => {
+  const actual = jest.requireActual('../../../config/env');
+  return {
+    ...actual,
+    env: new Proxy(actual.env, { get: (target, key) => (key === 'mattersEnabled' ? mockMattersEnabled : target[key]) }),
+  };
+});
 
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
 
@@ -127,6 +136,7 @@ function renderChat(params: { followup?: string; prefill?: string; autoStart?: b
 beforeEach(() => {
   jest.clearAllMocks();
   mockDarkMode = false;
+  mockMattersEnabled = false;
   mockAuthUser = { uid: 'u1', email: 'ana@example.com', displayName: 'Ana', photoURL: null, emailVerified: true, providerIds: ['google.com'] };
   useMeeting.mockReturnValue({ meeting: null, isLoading: false, error: null });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
@@ -373,6 +383,30 @@ describe('AssistantScreen', () => {
     expect(screen.getByText('Meeting updated.')).toBeTruthy();
     await fireEvent.press(screen.getByTestId('action-open-u1'));
     expect(navigation.navigate).toHaveBeenCalledWith('MeetingDetails', { meetingId: 'm2' });
+  });
+
+  it('A8: opens Requests with the request a reply handed over', async () => {
+    mockMattersEnabled = true;
+    useAssistant.mockReturnValue(
+      assistantState({
+        messages: [
+          chatMessage('u1', 'user', 'Email Carlos to find a time next week'),
+          chatMessage('a1', 'assistant', 'You can open it in Requests below.', { startRequest: 'Email Carlos to find a time next week' }),
+        ],
+      }),
+    );
+    await renderChat();
+    expect(screen.getByText('Open in Requests')).toBeTruthy();
+    await fireEvent.press(screen.getByTestId('start-request-a1'));
+    expect(navigation.navigate).toHaveBeenCalledWith('Matters', { request: 'Email Carlos to find a time next week' });
+  });
+
+  it('A8: shows no Requests button in a build without Requests', async () => {
+    useAssistant.mockReturnValue(
+      assistantState({ messages: [chatMessage('a1', 'assistant', 'Open it in Requests.', { startRequest: 'Email Carlos' })] }),
+    );
+    await renderChat();
+    expect(screen.queryByTestId('start-request-a1')).toBeNull();
   });
 
   it('dismisses a proposal without running it', async () => {

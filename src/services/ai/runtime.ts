@@ -5,6 +5,8 @@
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import { env } from '../../config/env';
+
 import { appEvents } from '../../core/events';
 import { createLogger } from '../../core/logger';
 import { getDeviceTimeZone } from '../../core/time';
@@ -85,6 +87,7 @@ export function getAssistantController(): AssistantController {
       store: createThreadStore(AsyncStorage),
       session: sessionSource,
       getContext: () => ({ language: getLanguage(), timezone: getDeviceTimeZone(), now: new Date() }),
+      requestsEnabled: () => env.mattersEnabled,
     });
     let timer: ReturnType<typeof setTimeout> | null = null;
     const refreshSoon = (): void => {

@@ -9,7 +9,7 @@
  */
 import { z } from 'zod';
 
-import { AI_ACTION_TYPES, aiActionSchema, assistantUsageSchema } from '../../core/aiContract';
+import { AI_ACTION_TYPES, START_REQUEST_MAX_CHARS, aiActionSchema, assistantUsageSchema } from '../../core/aiContract';
 import type { ActionResult, ProposedActionState } from '../../core/contracts';
 import { APP_ERROR_CODES, AppError } from '../../core/errors';
 import { USER_STORAGE, userStorageKey } from '../../core/identifiers';
@@ -32,6 +32,8 @@ const storedMessageSchema = z.object({
   suggestions: z.array(z.string()),
   delivery: z.enum(['sending', 'failed']).optional(),
   followUpMeetingId: z.string().nullable().optional(),
+  // A8: the "Open in Requests" button stays under the reply after a restart
+  startRequest: z.string().min(1).max(START_REQUEST_MAX_CHARS).optional().catch(undefined),
 });
 
 const storedFailedSchema = z.object({
