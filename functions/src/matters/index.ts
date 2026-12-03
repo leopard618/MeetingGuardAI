@@ -85,6 +85,7 @@ import { AI_STATS_SHARD_COUNT, adminStatsAiShardPath } from '../admin/schemas';
 import { createGlobalBudget, firestoreGlobalBudgetStore, type GlobalBudget } from '../assistant/globalBudget';
 import { firestoreMeetingReader } from '../assistant/context';
 import { createOpenAiClient } from '../assistant/llm';
+import { createGuestLinkUrl } from '../guests';
 import type {
   MatterAskResponse,
   MatterCancelResponse,
@@ -294,6 +295,8 @@ function deps(): MatterDeps {
     watches: firestoreWatchStore(adminDb()),
     // A5
     prefs: firestorePrefsStore(adminDb()),
+    // A8 (Dusko): the reply link in the booking confirmation
+    guestLink: (uid, meetingId, language) => createGuestLinkUrl(uid, meetingId, language),
     llmStream: () =>
       createOpenAiStreamClient({
         apiKey: async () => (await instanceOpenAiKeyProvider().get()).key,

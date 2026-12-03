@@ -27,7 +27,7 @@ import {
   type GuestRespondResponse,
   type GuestViewResponse,
 } from '../shared/aiContract';
-import { GuestError, handleLinkCreate, handleLinkRevoke, handleRespond, handleView, linkHashOf, type GuestDeps, type GuestLinkRecord, type GuestStore } from './core';
+import { GuestError, guestLinkUrl, handleLinkCreate, handleLinkRevoke, handleRespond, handleView, linkHashOf, type GuestDeps, type GuestLinkRecord, type GuestStore } from './core';
 
 export const GUEST_LINKS_COLLECTION = 'guestLinks';
 export const GUEST_MEETINGS_COLLECTION = 'guestMeetings';
@@ -113,6 +113,15 @@ export function firestoreGuestStore(db: Firestore): GuestStore {
 
 function deps(): GuestDeps {
   return { store: firestoreGuestStore(adminDb()), now: () => new Date(), log: (event, fields) => logger.info(event, fields) };
+}
+
+/**
+ * A8: the reply link of a meeting, made by server code (the assistant's booking confirmation). The
+ * same link as the app's "Share reply link": an open link of the meeting is reused.
+ */
+export async function createGuestLinkUrl(uid: string, meetingId: string, language: string): Promise<string> {
+  const { token } = await handleLinkCreate(uid, meetingId, deps());
+  return guestLinkUrl(token, language);
 }
 
 function guestHttpsError(error: unknown): never {

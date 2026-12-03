@@ -667,6 +667,14 @@ export async function bookSlot(input: { uid: string; matterId: string; slot: Slo
   const threading = { inReplyTo: theirId, references };
   const to = [contact.email];
   const cc = mandate.copyOwner === 'cc' && matter.ownerEmail ? [matter.ownerEmail] : [];
+  // A8 (Dusko): the M14 reply link of the meeting, added by code (never the model's words); the
+  // confirmation goes out without it when the link cannot be made
+  const guestUrl = deps.guestLink
+    ? await deps.guestLink(uid, meetingId, mandate.language).catch((error: unknown) => {
+        logger.warn('matters.guest_link_failed', { uid, matterId, errorName: error instanceof Error ? error.name : typeof error });
+        return null;
+      })
+    : null;
   const composed = composeMatterEmail({
     matter,
     matterId,
@@ -676,7 +684,14 @@ export async function bookSlot(input: { uid: string; matterId: string; slot: Slo
     to,
     cc,
     subject: replySubject(theirs?.subject || matter.firstEmail?.subject || matter.title),
-    body: confirmationText({ contactName: contact.name, ownerName: matter.ownerName, slot: { start: new Date(start).toISOString(), end: new Date(end).toISOString() }, timeZone: zone, language: mandate.language }),
+    body: confirmationText({
+      contactName: contact.name,
+      ownerName: matter.ownerName,
+      slot: { start: new Date(start).toISOString(), end: new Date(end).toISOString() },
+      timeZone: zone,
+      language: mandate.language,
+      guestUrl,
+    }),
     inReplyTo: threading.inReplyTo,
     references: threading.references,
   });

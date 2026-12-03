@@ -146,6 +146,12 @@ export interface MatterDeps {
   prefs?: PrefsStore;
   /** Model calls whose text streams (matterStream: answers and briefings spoken as they arrive). */
   llmStream?: () => StreamLlm;
+  // ---- A8 (Dusko) ----
+  /**
+   * The M14 reply link of the booked meeting for the confirmation email (guests/index.ts
+   * createGuestLinkUrl); absent = no link line.
+   */
+  guestLink?: (uid: string, meetingId: string, language: Language) => Promise<string>;
 }
 
 /** The project-wide model budget is spent for today: the call never reaches OpenAI. */
