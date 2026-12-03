@@ -3,8 +3,8 @@
  * 1. PUSH_ENABLED and the pilot list (PUSH_PILOT_UIDS), then the user's switch for the category.
  * 2. Collapse: the first push of a key in a 10-minute window claims a marker; a retried trigger or
  *    a second card from the same reply finds it and sends nothing.
- * 3. Quiet hours (21:00 to 7:00 in the user's zone): the push is held until 7:00 (one held push per
- *    key, the latest wins), and pushTick sends it then.
+ * 3. Quiet hours (21:00 to 7:00 in the user's zone, unless the user turned them off): the push is
+ *    held until 7:00 (one held push per key, the latest wins), and pushTick sends it then.
  * 4. At most PUSH_RULES.dailyLimit assistant pushes per local day; the rest wait for the morning.
  * 5. Each phone gets the text in its own app language. Tickets are kept for the receipt check; an
  *    address Expo calls DeviceNotRegistered is removed at once.
@@ -21,9 +21,11 @@ export interface PushSettings {
   assistant: boolean;
   guests: boolean;
   summaries: boolean;
+  /** Hold pushes from 21:00 to 7:00 in the user's zone (the user's choice, on by default). */
+  quietHours: boolean;
 }
 
-export const DEFAULT_PUSH_SETTINGS: PushSettings = { assistant: true, guests: true, summaries: true };
+export const DEFAULT_PUSH_SETTINGS: PushSettings = { assistant: true, guests: true, summaries: true, quietHours: true };
 
 /** Android notification channels the app creates (src/services/push). */
 export const PUSH_CHANNELS: Readonly<Record<PushCategory, string>> = { assistant: 'assistant', guests: 'updates', summaries: 'updates' };
@@ -108,7 +110,7 @@ export async function deliverPush(uid: string, intent: PushIntent, ports: PushPo
   if (options.released !== true) {
     const expiresAt = new Date(now.getTime() + 2 * PUSH_RULES.collapseMinutes * 60_000).toISOString();
     if (!(await ports.claim(collapseMarkerId(uid, intent, now), uid, expiresAt))) return finish('duplicate');
-    if (isQuiet(now, zone)) {
+    if (settings.quietHours && isQuiet(now, zone)) {
       await ports.hold(uid, intent, nextMorning(now, zone), nowIso);
       return finish('held');
     }

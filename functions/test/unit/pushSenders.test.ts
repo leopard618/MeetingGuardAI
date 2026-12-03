@@ -253,6 +253,21 @@ describe('deliverPush', () => {
     expect(busy.sent).toHaveLength(0);
   });
 
+  it('sends at night when the user turned the quiet hours off', async () => {
+    const f = fakePorts();
+    f.setSettings({ ...DEFAULT_PUSH_SETTINGS, quietHours: false });
+    expect(await deliverPush('u1', NEEDS_YOU, f.ports, new Date('2026-12-02T21:30:00.000Z'))).toBe('sent');
+    expect(f.held).toHaveLength(0);
+  });
+
+  it('still counts the daily limit without quiet hours', async () => {
+    const busy = fakePorts();
+    busy.setSettings({ ...DEFAULT_PUSH_SETTINGS, quietHours: false });
+    busy.setToday(PUSH_RULES.dailyLimit);
+    expect(await deliverPush('u1', NEEDS_YOU, busy.ports, DAY)).toBe('held');
+    expect(busy.sent).toHaveLength(0);
+  });
+
   it('tries again in 15 minutes when the push service may work later', async () => {
     const f = fakePorts({
       send: async () => {
@@ -348,8 +363,8 @@ describe('firestorePushStore', () => {
 
   it('keeps the switches, on by default', async () => {
     expect(await store().settings('u1')).toEqual(DEFAULT_PUSH_SETTINGS);
-    expect(await store().updateSettings('u1', { guests: false }, DAY.toISOString())).toEqual({ assistant: true, guests: false, summaries: true });
-    expect(await store().settings('u1')).toEqual({ assistant: true, guests: false, summaries: true });
+    expect(await store().updateSettings('u1', { guests: false }, DAY.toISOString())).toEqual({ assistant: true, guests: false, summaries: true, quietHours: true });
+    expect(await store().settings('u1')).toEqual({ assistant: true, guests: false, summaries: true, quietHours: true });
     expect(readPushSettings({ settings: { assistant: 'yes' } })).toEqual(DEFAULT_PUSH_SETTINGS);
   });
 
@@ -409,7 +424,7 @@ describe('handlePushSettings', () => {
     const d = deps();
     expect(await handlePushSettings('u1', {}, d)).toEqual({ settings: DEFAULT_PUSH_SETTINGS });
     expect(d.update).not.toHaveBeenCalled();
-    expect(await handlePushSettings('u1', { summaries: false }, d)).toEqual({ settings: { assistant: true, guests: true, summaries: false } });
+    expect(await handlePushSettings('u1', { summaries: false }, d)).toEqual({ settings: { assistant: true, guests: true, summaries: false, quietHours: true } });
   });
 
   it('refuses a signed-out caller and an unknown field', async () => {

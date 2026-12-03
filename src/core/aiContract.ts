@@ -1100,10 +1100,15 @@ export const unregisterPushDeviceRequestSchema = z.object({ installationId: z.st
 export type UnregisterPushDeviceRequest = z.infer<typeof unregisterPushDeviceRequestSchema>;
 export const pushDeviceResponseSchema = z.object({ ok: z.literal(true) });
 export type PushDeviceResponse = z.infer<typeof pushDeviceResponseSchema>;
-/** A8: the user's push switches (all phones of the account). Every field is optional: none reads them. */
-export const pushSettingsSchema = z.object({ assistant: z.boolean(), guests: z.boolean(), summaries: z.boolean() });
+/**
+ * A8: the user's push switches (all phones of the account). quietHours: hold pushes from 21:00 to 7:00
+ * (Francisco, Dec 2 2026: the user's choice, on by default). Every field is optional: none reads them.
+ */
+export const pushSettingsSchema = z.object({ assistant: z.boolean(), guests: z.boolean(), summaries: z.boolean(), quietHours: z.boolean() });
 export type PushSettingsValue = z.infer<typeof pushSettingsSchema>;
-export const pushSettingsRequestSchema = z.object({ assistant: z.boolean().optional(), guests: z.boolean().optional(), summaries: z.boolean().optional() }).strict();
+export const pushSettingsRequestSchema = z
+  .object({ assistant: z.boolean().optional(), guests: z.boolean().optional(), summaries: z.boolean().optional(), quietHours: z.boolean().optional() })
+  .strict();
 export type PushSettingsRequest = z.infer<typeof pushSettingsRequestSchema>;
 export const pushSettingsResponseSchema = z.object({ settings: pushSettingsSchema });
 export type PushSettingsResponse = z.infer<typeof pushSettingsResponseSchema>;

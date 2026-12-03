@@ -1,6 +1,6 @@
 /**
  * A8: the Firestore side of the senders. Server only (firestore.rules deny every client access):
- *   pushDevices/{uid}          settings: { assistant, guests, summaries } (the user's switches),
+ *   pushDevices/{uid}          settings: { assistant, guests, summaries, quietHours } (the switches),
  *                              daily: { day, count } (assistant pushes of the local day)
  *   pushSent/{markerId}        collapse markers { uid, expiresAt }
  *   pushHeld/{uid_key}         a push held for the morning or a retry { uid, intent, releaseAt }
@@ -29,6 +29,7 @@ const settingsSchema = z.object({
   assistant: z.boolean().catch(true),
   guests: z.boolean().catch(true),
   summaries: z.boolean().catch(true),
+  quietHours: z.boolean().catch(true),
 });
 
 const intentSchema = z.object({

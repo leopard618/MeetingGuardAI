@@ -81,7 +81,8 @@ TODO-2026-12-01 item 24 adds guest answers and summaries that reach a closed app
   deleted on the next receipt check.
 - **Switch:** Settings > Alert settings > "AI Assistant notifications" (on by default when the
   assistant is on). Off means no assistant pushes on any phone. Guest answer and summary pushes
-  get their own switches (question 11.3, agreed). The three switches are stored on the server in
+  get their own switches (question 11.3, agreed). Quiet hours are a fourth switch, on by default
+  (Francisco, Dec 2 2026: the user's choice). The three switches are stored on the server in
   `pushDevices/{uid}` (`settings`) and changed through the `pushSettings` callable, not in the
   preferences document: a new preferences key needs a rules change first, and an app that wrote
   it before that deploy would fail every preferences save.
