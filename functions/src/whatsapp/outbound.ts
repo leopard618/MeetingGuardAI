@@ -84,6 +84,29 @@ export interface SummaryView {
   handled: boolean;
 }
 
+/** A8: what "See my day" says about Requests (Sven's digest, written by code). */
+export interface AssistantDayDigest {
+  needsYou: number;
+  /** Meetings it arranged in the next days, soonest first. */
+  meetings: { title: string; start: string }[];
+}
+
+/** A8: the Requests block of "See my day": heading, the waiting count, up to 3 arranged meetings. PURE. */
+export function assistantDayBlock(
+  digest: AssistantDayDigest | null,
+  texts: { header: string; waiting: string },
+  formatWhen: (iso: string) => string,
+): string[] {
+  if (digest === null) return [];
+  const lines: string[] = [];
+  if (digest.needsYou > 0) lines.push(`- ${texts.waiting.replace('{count}', String(digest.needsYou))}`);
+  for (const meeting of digest.meetings.slice(0, 3)) {
+    const title = meeting.title.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (title) lines.push(`- ${title}: ${formatWhen(meeting.start)}`);
+  }
+  return lines.length > 0 ? [texts.header, ...lines] : [];
+}
+
 export interface UserPrefs {
   uiLanguage: AppLanguage;
   /** preferences.timezone when set to something other than the 'UTC' default; else null. */
@@ -96,6 +119,8 @@ export interface OutboundReader {
   /** Meetings and occurrences that START in [fromIso, toIso), cancelled and deleted ones left out. */
   dayItems(uid: string, fromIso: string, toIso: string): Promise<DayItem[]>;
   openTasks(uid: string): Promise<TaskView[]>;
+  /** A8: the Requests digest for "See my day"; null when Requests is off for the account. */
+  assistantDigest?(uid: string, language: AppLanguage, timeZone: string): Promise<AssistantDayDigest | null>;
   task(uid: string, taskId: string): Promise<TaskView | null>;
   /** The meeting block of the chat (formatMeetingForShare), or null when it is gone. */
   meetingBlock(uid: string, meetingId: string, language: AppLanguage, viewerZone?: string): Promise<string | null>;
@@ -645,6 +670,8 @@ export interface DayListInput {
   tasks: TaskView[];
   texts: { header: string; empty: string; tasksHeader: string; dueAt: string; overdue: string; more: string };
   maxChars: number;
+  /** A8: the Requests block (its heading first), after the tasks; absent or empty = none. */
+  assistantBlock?: readonly string[] | null;
 }
 
 export function renderDayList(input: DayListInput): string {
@@ -663,6 +690,7 @@ export function renderDayList(input: DayListInput): string {
   }
   const parts = [...blocks];
   if (taskLines.length > 0) parts.push([input.texts.tasksHeader, ...taskLines].join('\n'));
+  if (input.assistantBlock && input.assistantBlock.length > 1) parts.push(input.assistantBlock.join('\n'));
   let text = [lines.join('\n').trimEnd(), ...parts].join('\n\n');
   if (text.length <= input.maxChars) return text;
   // Cut whole parts and say how many are left.

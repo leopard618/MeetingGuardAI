@@ -1,7 +1,8 @@
 /**
  * A8: the Firestore side of the senders. Server only (firestore.rules deny every client access):
  *   pushDevices/{uid}          settings: { assistant, guests, summaries, quietHours } (the switches),
- *                              daily: { day, count } (assistant pushes of the local day)
+ *                              daily: { day, count } (assistant pushes of the local day),
+ *                              digestNextAt (when pushTick looks at the morning digest next)
  *   pushSent/{markerId}        collapse markers { uid, expiresAt }
  *   pushHeld/{uid_key}         a push held for the morning or a retry { uid, intent, releaseAt }
  *   pushTickets/{ticketId}     a ticket waiting for its receipt { uid, tokenHash, at }
@@ -43,6 +44,8 @@ const intentSchema = z.object({
     guest: z.string().max(400).optional(),
     meeting: z.string().max(400).optional(),
     when: z.string().max(64).optional(),
+    needs: z.string().max(8).optional(),
+    moved: z.string().max(8).optional(),
   }),
   zoneHint: z.string().max(64).nullable(),
 });
@@ -99,6 +102,31 @@ export function firestorePushStore(db: Firestore) {
         tx.set(root(uid), { settings: next, settingsUpdatedAt: nowIso }, { merge: true });
         return next;
       });
+    },
+
+    /** The first registration starts the morning digest schedule (an existing one is kept). */
+    async startDigestSchedule(uid: string, nowIso: string): Promise<void> {
+      const snapshot = await root(uid).get();
+      const current = snapshot.exists ? (snapshot.data() as Record<string, unknown>).digestNextAt : undefined;
+      if (typeof current !== 'string') await root(uid).set({ digestNextAt: nowIso }, { merge: true });
+    },
+
+    async dueDigests(nowIso: string): Promise<string[]> {
+      const snapshot = await db.collection(PUSH_DEVICES_COLLECTION).where('digestNextAt', '<=', nowIso).limit(PUSH_RULES.tickBatch).get();
+      return snapshot.docs.map((doc) => doc.id);
+    },
+
+    async setDigestNext(uid: string, nextIso: string): Promise<void> {
+      await root(uid).set({ digestNextAt: nextIso }, { merge: true });
+    },
+
+    /** The daily briefing switch, time and zone from the user's preferences. */
+    async briefing(uid: string): Promise<{ enabled: boolean; time: string; zone: string | null }> {
+      const snapshot = await db.doc(`users/${uid}/settings/preferences`).get();
+      const data = (snapshot.exists ? snapshot.data() : {}) as Record<string, unknown>;
+      const time = typeof data.briefingTime === 'string' ? data.briefingTime : '08:00';
+      const zone = typeof data.timezone === 'string' && data.timezone.length > 0 && data.timezone !== 'UTC' ? data.timezone : null;
+      return { enabled: data.briefingEnabled === true, time, zone };
     },
 
     async preferredZone(uid: string): Promise<string | null> {

@@ -19,6 +19,8 @@ jest.mock('expo-localization', () => ({
   getCalendars: jest.fn(() => [{ timeZone: 'UTC', uses24hourClock: true }]),
 }));
 jest.mock('react-native-toast-message', () => ({ __esModule: true, default: { show: jest.fn() } }));
+// A8: the assistant card reads the digest through the matter service (firebase/functions)
+jest.mock('../../../services/matters', () => ({ matterService: { digest: jest.fn() } }));
 jest.mock('../../../services/auth', () => ({
   useAuth: () => ({ authUser: { uid: 'u1', displayName: 'Ana López', email: null, photoURL: null, emailVerified: true, providerIds: [] } }),
 }));

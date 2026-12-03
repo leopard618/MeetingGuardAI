@@ -123,6 +123,28 @@ TODO-2026-12-01 item 24 adds guest answers and summaries that reach a closed app
   (delete `pushDevices/{uid}`, `pushLog/{uid}`), `firestore.rules` (documented deny block, deployed
   from v2 only).
 
+### 6a. Built (step e): the morning digest
+
+- **Push:** `pushTick` looks at accounts whose `pushDevices/{uid}.digestNextAt` is due (set at the
+  first registration). At the daily briefing time in the preferences zone (within 30 minutes, once
+  per local day, only with the daily briefing on, the assistant switch on and Requests on for the
+  account) it sends one Requests push: "Waiting for you: {n}. Updates since yesterday: {m}."
+  (counts from Sven's `buildDigest`; a count of 0 is left out; nothing is sent when both are 0).
+  It opens `meetingguardai://good-morning?assistant={n}`. The briefing time is read again at least
+  every 6 hours, so a changed time counts the same day. A digest is never sent late.
+- **One morning line:** `registerPushDevice` and `pushSettings` answer `assistantDigest` (push on,
+  pilot list, assistant switch, Requests on). The phone keeps it (`mg:device:push.digest`, trusted
+  48 hours, the registration is now sent again every day) and its own daily briefing leaves out the
+  assistant line while it is on. Unknown or unreadable = the line stays.
+- **Good morning screen:** in builds with Requests it reads `matterDigest` once per visit and shows
+  what waits, what moved, follow-ups today and the meetings it arranged (3 lines each, each opens
+  its request). While loading or when it cannot be read, the briefing's count shows as before.
+- **WhatsApp "See my day":** a "Requests:" part after the tasks: "Waiting for your answer: {n}"
+  and up to 3 meetings it arranged in the next 7 days. Read straight from the matter documents
+  behind the same Requests gate (`push/mattersGate.ts`): the digest builder loads matter handler
+  code the WhatsApp webhook must never load (test/unit/summariesWhatsAppIndex.test.ts).
+- Sven's files: only the parameter type of `buildDigest` widens (the stores it reads).
+
 ## 7. The M14 guest link in the booking confirmation
 
 When the assistant books, it creates the meeting's guest link (functions/src/guests handleLinkCreate)

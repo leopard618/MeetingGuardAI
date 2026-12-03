@@ -218,7 +218,7 @@ describe('push address callables', () => {
 
   it('stores the address under the caller and answers ok', async () => {
     const d = deps();
-    await expect(handleRegisterPushDevice('u1', request(), d)).resolves.toEqual({ ok: true });
+    await expect(handleRegisterPushDevice('u1', request(), d)).resolves.toEqual({ ok: true, assistantDigest: false });
     expect(d.store.register).toHaveBeenCalledWith('u1', request(), NOW);
     await expect(handleUnregisterPushDevice('u1', { installationId: 'install-1111' }, d)).resolves.toEqual({ ok: true });
     expect(d.store.unregister).toHaveBeenCalledWith('u1', 'install-1111');

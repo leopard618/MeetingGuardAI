@@ -128,6 +128,7 @@
     "assistant_one": "El asistente de IA te necesita para 1 cosa.",
     "assistant_other": "El asistente de IA te necesita para {{count}} cosas.",
     "openAssistant": "Abrir el asistente",
+    "assistantTitle": "Encargos",
     "goToDay": "Ir a mi día"
   }
 }

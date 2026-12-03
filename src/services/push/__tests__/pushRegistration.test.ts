@@ -33,6 +33,7 @@ function deps(overrides: Partial<PushRegistrationDeps> = {}) {
     language: () => language,
     register: async (request) => {
       registered.push(request);
+      return false;
     },
     unregister: async (request) => {
       unregistered.push(request);
@@ -96,6 +97,7 @@ describe('registerPushDeviceOnce', () => {
     const d = deps({
       register: async () => {
         if (fail) throw new Error('offline');
+        return false;
       },
     });
     expect(await registerPushDeviceOnce(d.value, 'u1')).toBe(false);
