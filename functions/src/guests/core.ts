@@ -28,6 +28,18 @@ import {
 import { expandOccurrences, type RecurringMeetingLike } from '../shared/recurrence';
 import { isValidTimeZone, toLocalDateTime } from '../shared/time';
 
+/**
+ * The guest page (Firebase Hosting public/g). Same address as the app's
+ * src/services/guests/guestLinks.ts GUEST_PAGE_URL: frozen into every email sent, so it changes
+ * only with a redirect in place.
+ */
+export const GUEST_PAGE_URL = 'https://meetingguard-ai-app.web.app/g';
+
+/** The reply link of a token; `language` opens the page in that language. */
+export function guestLinkUrl(token: string, language?: string): string {
+  return `${GUEST_PAGE_URL}#t=${token}${language ? `&l=${language}` : ''}`;
+}
+
 export const GUEST_TUNING = {
   /** A link lives this long after it was made; the meeting's own end closes it earlier. */
   linkDays: 400,

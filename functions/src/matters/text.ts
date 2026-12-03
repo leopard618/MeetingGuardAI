@@ -424,23 +424,33 @@ Which one suits you best? If none of them works, tell me a time that does.
 Best,`;
 }
 
-/** The confirmation of a booked meeting: a fixed template filled by code. */
-export function confirmationText(input: { contactName: string; ownerName: string; slot: Slot; timeZone: string; language: Language }): string {
+/**
+ * The confirmation of a booked meeting: a fixed template filled by code. A8 (Dusko): with
+ * `guestUrl`, one more line with the M14 reply link (answer or propose another time).
+ */
+export function confirmationText(input: { contactName: string; ownerName: string; slot: Slot; timeZone: string; language: Language; guestUrl?: string | null }): string {
   const name = greetingName(input.contactName);
   const owner = safeDisplayName(input.ownerName);
   const when = formatSlot(input.slot, input.timeZone, input.language);
+  const url = input.guestUrl ?? null;
   if (input.language === 'es') {
     const has = owner ? ` ${owner} ya la tiene en su agenda.` : ' Ya está en la agenda.';
+    const link = url ? `
+
+Para responder o proponer otra hora: ${url}` : '';
     return `Hola${name ? ` ${name}` : ''},
 
-Gracias. La reunión queda confirmada: ${when} (hora de ${zoneLabel(input.timeZone, 'es')}).${has}
+Gracias. La reunión queda confirmada: ${when} (hora de ${zoneLabel(input.timeZone, 'es')}).${has}${link}
 
 Saludos,`;
   }
   const has = owner ? ` ${owner} has it in the calendar.` : ' It is in the calendar.';
+  const link = url ? `
+
+To answer or propose another time: ${url}` : '';
   return `Hello${name ? ` ${name}` : ''},
 
-Thank you. The meeting is confirmed: ${when} (${zoneLabel(input.timeZone, 'en')} time).${has}
+Thank you. The meeting is confirmed: ${when} (${zoneLabel(input.timeZone, 'en')} time).${has}${link}
 
 Best,`;
 }
