@@ -55,6 +55,14 @@
       "spend": "Today's assistant limit is reached. Try again tomorrow.",
       "open_matters": "You have too many requests running. Finish or cancel one first."
     },
+    "why": {
+      "slot_busy": "That time is no longer free in your calendar.",
+      "slot_passed": "That time has already passed.",
+      "not_active": "This request is not running, so nothing was done.",
+      "already_booked": "A meeting is already booked for this request. Use Move to change its time.",
+      "first_email_not_sent": "The first email of this request has not gone out yet, so nothing else can be sent.",
+      "meeting_missing": "The booked meeting is no longer in your calendar."
+    },
     "consent": "Agree to how the assistant uses your data first."
   },
   "open": {
@@ -87,6 +95,7 @@
     "meetingBooked": "Meeting booked: {{value}}",
     "pause": "Pause this request",
     "resume": "Resume this request",
+    "finish": "Mark as done",
     "cost": "Cost so far: about {{value}} ({{calls}}, {{emails}})",
     "usage": "So far: {{calls}}, {{emails}}",
     "calls_one": "{{count}} AI call",
@@ -101,8 +110,10 @@
     "deleted": "Request deleted.",
     "firstFailed": "The first email was not sent. You can try again, or cancel the request.",
     "firstUnknown": "It is not clear whether the first email went out. It is never sent twice; your copy shows whether it arrived.",
+    "firstUnknownNoCopy": "It is not clear whether the first email went out. It is never sent twice.",
+    "firstSent": "Email sent.",
     "addEmailTitle": "Add an email to this request",
-    "addEmailHow": "Forward the email to this address. The assistant prepares a reply for you to approve.",
+    "addEmailHow": "Forward the email to this address from your connected Outlook mailbox. The assistant adds it to this request and prepares a reply for you to approve. It only works from that mailbox.",
     "addEmailCopy": "Copy address",
     "addEmailCopied": "Address copied.",
     "addEmailClose": "Close",
@@ -124,7 +135,8 @@
       "bounce": "An email could not be delivered",
       "many_replies": "Many replies today",
       "owner_email": "Email ready to send",
-      "owner_confirmed": "Book this meeting?"
+      "owner_confirmed": "Book this meeting?",
+      "booked_change": "They ask to change the meeting"
     },
     "reason": {
       "money": "It is about money or prices, which I never handle.",
@@ -148,7 +160,17 @@
       "no_meeting": "A meeting is not part of this request.",
       "owner_message": "You asked me to write this. Nothing is sent until you tap Send.",
       "meeting_moved": "You moved the meeting. Send this so they know the new time.",
-      "owner_confirmed": "You confirmed this time in your email. Book it with one tap, and I let them know."
+      "owner_confirmed": "You confirmed this time in your email. Book it with one tap, and I let them know.",
+      "send_failed": "This email could not be sent. You can send it again.",
+      "booked_change": "A meeting is already booked. They ask to change it.",
+      "other_zone": "The reply names another time zone, so I ask you first."
+    },
+    "reasonDay": {
+      "outside_windows": "That day is outside the days this request allows.",
+      "after_end": "That day is after the end date of this request."
+    },
+    "reasonDraft": {
+      "cap_reached": "Today's limit for automatic emails was reached, so this one waits for you to send it."
     },
     "guard": {
       "title": "Check before sending, it mentions:",
@@ -163,17 +185,21 @@
       "reply_draft": "Send this reply",
       "goal_reached": "Mark the request as done",
       "book": "Book this time",
+      "move": "Move to this time",
       "owner_email": "Send this email"
     },
     "decline": {
       "reply_draft": "Do not send",
       "goal_reached": "Not yet",
       "book": "Do not book",
+      "move": "Keep the booked time",
       "owner_email": "Do not send"
     },
     "markRead": "Mark as read",
     "noReply": "Nothing was sent. Reply to them yourself if needed.",
-    "slot": "Time: {{value}}"
+    "sendFailed": "The last try to send this failed. You can send it again.",
+    "slot": "Time: {{value}}",
+    "day": "Day: {{value}}"
   },
   "voice": {
     "speak": "Speak",
@@ -197,6 +223,7 @@
     "changeTitle": "The request after the change",
     "confirmChange": "Apply this change",
     "answerChange": "Answer in the box above and tap Ask.",
+    "answerInBox": "Answer in the box above and tap Continue.",
     "yes": {
       "pause": "Pause it",
       "resume": "Resume it",
@@ -210,6 +237,7 @@
       "pause": "Paused. Nothing is sent until you resume it.",
       "resume": "Resumed.",
       "cancel": "Request cancelled. Nothing more will be sent.",
+      "finish": "Request marked as done. Nothing more will be sent.",
       "change": "Change applied."
     }
   },
@@ -400,7 +428,11 @@
     "invalid": "Working hours must end after they start.",
     "subtitle": "How your assistant works for you. Changes apply when you save.",
     "followUpsHint": "When a contact does not answer, the assistant writes again.",
-    "followUpsSummary": "Every {{every}} days, at most {{max}} times.",
+    "followUpsSummary": "{{every}}, {{max}}.",
+    "followUpsEvery_one": "Every day",
+    "followUpsEvery_other": "Every {{count}} days",
+    "followUpsMax_one": "at most once",
+    "followUpsMax_other": "at most {{count}} times",
     "followUpsOff": "No follow-ups unless you ask for them.",
     "workDays": "Working days",
     "pickDone": "Done",
@@ -457,9 +489,12 @@
     "bookIt": "Book it",
     "otherTime": "Other time",
     "booked": "Booked. It is in your calendar.",
+    "moved": "Moved. It is in your calendar.",
     "line": {
       "proposed": "{{name}} proposed {{when}}",
+      "youProposed": "You proposed {{when}}",
       "proposedText": "Needs you: book this time?",
+      "askedDay": "{{name}} asked for {{day}}",
       "decide": "Needs your decision",
       "replyReady": "Reply to {{name}} is ready",
       "emailReady": "Your email to {{name}} is ready",
@@ -477,6 +512,12 @@
       "pausedText": "Nothing is sent until you resume it",
       "waiting": "Waiting for {{name}}'s answer",
       "waitingNoName": "Waiting for an answer",
+      "firstFailed": "Your email to {{name}} was not sent",
+      "firstFailedNoName": "The first email was not sent",
+      "firstFailedText": "Open it to try again",
+      "firstUnknown": "Your email to {{name}} could not be confirmed",
+      "firstUnknownNoName": "The first email could not be confirmed",
+      "firstUnknownText": "It may have gone out. It is never sent twice",
       "nextReminder": "Next reminder {{day}}",
       "finished": "Finished",
       "finishedOn": "Finished {{day}}",
@@ -510,13 +551,15 @@
       "needsYou": "Needs you",
       "inProgress": "In progress",
       "finished": "Finished ({{count}})",
-      "empty": "No requests yet. Say what you want above and I take care of it."
+      "empty": "No requests yet. Say what you want above and I take care of it.",
+      "loadFailed": "Your requests could not be loaded right now. Check your connection and try again."
     },
     "check": {
       "title": "Check and send",
       "to": "To",
       "meeting": "Meeting",
       "meetingAny": "A free time before the end date",
+      "meetingOr": "{{times}}, or another free time until {{until}}",
       "minutes": "{{count}} min",
       "autoBook": "When they say yes, I add it to your calendar",
       "askBook": "I ask you before booking it",
@@ -570,6 +613,7 @@
       "repliedText": "Nothing needed from you right now.",
       "paused": "Paused",
       "pausedText": "Nothing is sent until you resume it.",
+      "pausedCards": "This request is paused. Resume it to decide these.",
       "resume": "Resume",
       "finished": "Finished",
       "cancelled": "Cancelled",
@@ -578,9 +622,13 @@
       "writeNoName": "Write to them",
       "ask": "Ask",
       "conversation": "Conversation",
+      "chatAll": "Show all {{count}} emails",
+      "chatLatest": "Show only the latest",
       "assistant": "Your assistant",
       "owner": "You",
       "noEmails": "The emails show here once they go out.",
+      "emailsFailed": "The emails could not be loaded right now.",
+      "emailsDeleted": "The emails of this request were deleted after the retention period.",
       "autoReply": "Automatic reply",
       "notSent": "Not sent",
       "history": "History",
@@ -588,10 +636,13 @@
       "proposals": "They promised",
       "book": "Book",
       "no": "No",
-      "ok": "OK",
       "close": "Close it",
       "notYet": "Not yet",
-      "otherTimeText": "That time does not work for me. Please suggest another day and time."
+      "otherTimeText": "That time does not work for me. Please suggest another day and time.",
+      "otherDayText": "That day does not work for me. Please suggest another day and time.",
+      "otherAnyText": "Please suggest another day and time.",
+      "stateOpen": "open",
+      "stateClosed": "closed"
     },
     "settings": {
       "today": "Daily summary",

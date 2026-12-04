@@ -378,10 +378,12 @@ describe('the matter page (A5)', () => {
     expect(screen.getByText('The first email was not sent. You can try again, or cancel the request.')).toBeTruthy();
     // client feedback: the request's own address stays out of sight until asked for, then one tap copies it
     expect(screen.queryByText(PAGE.address)).toBeNull();
-    await press('matters-history-toggle');
-    await press('matters-page-add-email-open');
+    // Dec 3: the manage rows are at the end of the page, outside History
+    expect(screen.queryByTestId('matters-history')).toBeNull();
+    await press('matters-page-add-email');
     expect(screen.getByText(PAGE.address)).toBeTruthy();
-    expect(screen.getByText('Forward the email to this address. The assistant prepares a reply for you to approve.')).toBeTruthy();
+    // Dec 3 audit: a small dialog, and it says that it only works from the connected mailbox
+    expect(screen.getByText('Forward the email to this address from your connected Outlook mailbox. The assistant adds it to this request and prepares a reply for you to approve. It only works from that mailbox.')).toBeTruthy();
     await press('matters-page-address-copy');
     expect(mockCopy).toHaveBeenCalledWith(PAGE.address);
     expect(Toast.show).toHaveBeenCalledWith({ type: 'success', text1: 'Address copied.' });

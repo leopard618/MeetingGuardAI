@@ -10,7 +10,9 @@
  * - Book it books that time right here (matterDecide approve: the server checks the calendar
  *   again first); any other tap opens exactly that request.
  * - "+ New" and "See all" open the assistant.
- * Read again whenever the dashboard comes back into view. Strings: "matters" namespace (EN + ES).
+ * Read again whenever the dashboard comes back into view, when a server notification about a
+ * request arrives and when the app comes back to the foreground (Dec 3 audit; useMatterRefresh).
+ * A read that fails keeps the card's last content. Strings: "matters" namespace (EN + ES).
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { NavigationContext } from '@react-navigation/native';
@@ -28,6 +30,7 @@ import { matterErrorKey } from '../matters/matterErrors';
 import type { MatterLine } from '../matters/matterStatus';
 import { RequestLine } from '../matters/RequestLine';
 import { useAssistantOverview } from '../matters/useAssistantOverview';
+import { useMatterRefresh } from '../matters/useMatterRefresh';
 
 const MAX_LINES = 2;
 
@@ -52,6 +55,7 @@ export function AssistantCard({ onOpen }: AssistantCardProps): ReactElement | nu
       void reload();
     });
   }, [navigation, reload]);
+  useMatterRefresh(() => void reload(), enabled);
 
   if (!enabled || !overview.open || overview.open.length === 0) return null;
 
@@ -59,12 +63,15 @@ export function AssistantCard({ onOpen }: AssistantCardProps): ReactElement | nu
     if (!line.book) return;
     setBusy(line.matterId);
     try {
-      await matterService.decide({ matterId: line.matterId, target: 'approval', id: line.book.id, action: 'approve' });
-      Toast.show({ type: 'success', text1: t('matters:simple.booked') });
-      await reload();
+      const result = await matterService.decide({ matterId: line.matterId, target: 'approval', id: line.book.id, action: 'approve' });
+      // Dec 3 audit: "Booked" only when the server booked it (a card decided elsewhere answers its
+      // own status; a time that cannot be booked is an error that says why)
+      if (result.status === 'approved') Toast.show({ type: 'success', text1: t('matters:simple.booked') });
     } catch (caught: unknown) {
       Toast.show({ type: 'error', text1: t(matterErrorKey(toAppError(caught))) });
     } finally {
+      // also after a refusal: a time that can no longer be booked must not keep its button
+      await reload();
       setBusy(null);
     }
   };

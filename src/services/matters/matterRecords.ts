@@ -2,15 +2,19 @@
  * The owner's own matter records, read straight from Firestore for the simple assistant screens
  * (client feedback of December 1: the result first, the emails as a chat, a "Finished" list).
  * firestore.rules let the owner READ users/{uid}/matters/** (never write), so nothing here needs a
- * server change. Every read is a convenience: no Firebase, no user or a failed read gives null or
- * an empty list, and the screens fall back to what matterView shows. Nothing is logged.
+ * server change. Every read is a convenience: no Firebase or no user gives null or an empty list,
+ * and the screens fall back to what matterView shows. Dec 3 audit: a FAILED read of the emails or
+ * of the finished requests answers null, so the screens keep what they had and say it could not
+ * load (an empty list would read as "nothing there"). Nothing is logged.
  */
-import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query } from 'firebase/firestore';
 import { z } from 'zod';
 
 import { auth, db } from '../../config/firebase';
 
 const DAY_MS = 86_400_000;
+/** The newest requests read to find the finished ones (at most 20 can run at once). */
+const FINISHED_SCAN = 80;
 const isoOrNull = z.string().nullable().optional().catch(null);
 
 const recordSchema = z.object({
@@ -20,13 +24,16 @@ const recordSchema = z.object({
   endedAt: isoOrNull,
   stopReason: isoOrNull,
   firstSentAt: isoOrNull,
+  // Dec 3 audit: a first email that failed or could not be confirmed (the lists say so)
+  firstSendState: isoOrNull,
+  firstSendUnknownCause: isoOrNull,
   lastOutboundAt: isoOrNull,
   lastInboundAt: isoOrNull,
   resumedAt: isoOrNull,
   followUpsSent: z.number().catch(0).optional(),
   scheduling: z.string().catch('ask').optional(),
   booking: z
-    .object({ start: z.string(), end: z.string(), meetingId: z.string().optional() })
+    .object({ start: z.string(), end: z.string(), meetingId: z.string().optional(), bookedAt: z.string().optional().catch(undefined) })
     .nullable()
     .optional()
     .catch(null),
@@ -36,6 +43,7 @@ const recordSchema = z.object({
       endsAt: z.string().catch(''),
       followUp: z.object({ everyDays: z.number(), maxCount: z.number() }).nullable().catch(null),
       meeting: z.object({ durationMinutes: z.number() }).nullable().optional().catch(null),
+      copyOwner: z.string().optional().catch(undefined),
     })
     .nullable()
     .optional()
@@ -50,12 +58,19 @@ export interface MatterRecord {
   updatedAt: string;
   endedAt: string | null;
   contacts: { name: string; email: string }[];
-  booking: { start: string; end: string; meetingId: string | null } | null;
+  booking: { start: string; end: string; meetingId: string | null; bookedAt?: string | null } | null;
   durationMinutes: number | null;
   /** When the next reminder goes out (as the server's followUpDueAt), or null when none will. */
   nextReminderAt: string | null;
   /** The contact answered after our last email. */
   answered: boolean;
+  /**
+   * Dec 3 audit: the first email of a running request did not go out ('failed') or its send could
+   * not be confirmed ('unknown'; inactiveRecipient: the address refused it). Absent or null: sent.
+   */
+  firstSend?: { state: 'failed' | 'unknown'; inactiveRecipient: boolean } | null;
+  /** The owner gets a copy of every email (mandate.copyOwner 'cc'). */
+  copy?: boolean;
 }
 
 /** One email of the conversation (users/{uid}/matters/{matterId}/messages). */
@@ -111,6 +126,7 @@ function toRecord(matterId: string, raw: unknown): MatterRecord | null {
   if (!parsed.success) return null;
   const data = parsed.data;
   const reminder = nextReminder(data);
+  const firstState = data.status === 'active' && (data.firstSendState === 'failed' || data.firstSendState === 'unknown') ? data.firstSendState : null;
   return {
     matterId,
     status: data.status,
@@ -118,10 +134,12 @@ function toRecord(matterId: string, raw: unknown): MatterRecord | null {
     updatedAt: data.updatedAt,
     endedAt: data.endedAt ?? null,
     contacts: (data.mandate?.contacts ?? []).filter((contact) => contact.name || contact.email),
-    booking: data.booking ? { start: data.booking.start, end: data.booking.end, meetingId: data.booking.meetingId ?? null } : null,
+    booking: data.booking ? { start: data.booking.start, end: data.booking.end, meetingId: data.booking.meetingId ?? null, bookedAt: data.booking.bookedAt ?? null } : null,
     durationMinutes: data.mandate?.meeting?.durationMinutes ?? null,
     nextReminderAt: reminder.at,
     answered: reminder.answered,
+    firstSend: firstState ? { state: firstState, inactiveRecipient: data.firstSendUnknownCause === 'inactive_recipient' } : null,
+    copy: data.mandate?.copyOwner === 'cc',
   };
 }
 
@@ -142,8 +160,8 @@ export async function readMatterRecord(matterId: string): Promise<MatterRecord |
   }
 }
 
-/** The emails of a matter, oldest first (the newest `max`); empty when they cannot be read. */
-export async function listMatterMessages(matterId: string, max = 40): Promise<MatterChatMessage[]> {
+/** The emails of a matter, oldest first (the newest `max`); null when the read failed. */
+export async function listMatterMessages(matterId: string, max = 40): Promise<MatterChatMessage[] | null> {
   const path = ownerPath();
   if (!path || !db) return [];
   try {
@@ -167,25 +185,27 @@ export async function listMatterMessages(matterId: string, max = 40): Promise<Ma
     });
     return list.reverse();
   } catch {
-    return [];
+    return null;
   }
 }
 
-/** The finished matters (done or cancelled), newest first; empty when they cannot be read. */
-export async function listFinishedMatters(max = 20): Promise<MatterRecord[]> {
+/** The finished matters (done or cancelled), newest first; null when the read failed. */
+export async function listFinishedMatters(max = 20): Promise<MatterRecord[] | null> {
   const path = ownerPath();
   if (!path || !db) return [];
   try {
-    // one equality filter on one field: Firestore's automatic index, no composite index needed
-    const snapshot = await getDocs(query(collection(db, path), where('status', 'in', ['done', 'cancelled']), limit(60)));
+    // Dec 3 audit: the most recently changed requests, then the ended ones among them. A filter on
+    // the status with a limit and no order gave an arbitrary 60 once more than 60 had ended; one
+    // order on one field needs no composite index (ending a request stamps its updatedAt).
+    const snapshot = await getDocs(query(collection(db, path), orderBy('updatedAt', 'desc'), limit(FINISHED_SCAN)));
     const list: MatterRecord[] = [];
     snapshot.forEach((item) => {
       const record = toRecord(item.id, item.data());
-      if (record) list.push(record);
+      if (record && (record.status === 'done' || record.status === 'cancelled')) list.push(record);
     });
     const at = (record: MatterRecord): number => ms(record.endedAt) ?? ms(record.updatedAt) ?? 0;
     return list.sort((a, b) => at(b) - at(a)).slice(0, max);
   } catch {
-    return [];
+    return null;
   }
 }

@@ -41,11 +41,13 @@ export interface ContactActionsProps {
   initialWords?: string;
   /** The email card was written (after onChanged). */
   onWritten?(): void;
+  /** A call is running (true) or finished: the page's own decisions wait meanwhile (Dec 3 audit). */
+  onBusy?(busy: boolean): void;
 }
 
 type Busy = 'check' | 'move' | 'write' | null;
 
-export function ContactActions({ matterId, contacts, meeting, onChanged, only, initialWords = '', onWritten }: ContactActionsProps): ReactElement {
+export function ContactActions({ matterId, contacts, meeting, onChanged, only, initialWords = '', onWritten, onBusy }: ContactActionsProps): ReactElement {
   const t = useT();
   const { language: appLanguage } = useLanguage();
   const language = toBaseLanguage(appLanguage);
@@ -61,12 +63,14 @@ export function ContactActions({ matterId, contacts, meeting, onChanged, only, i
 
   const run = async (key: Busy, work: () => Promise<void>): Promise<void> => {
     setBusy(key);
+    onBusy?.(true);
     try {
       await work();
     } catch (caught: unknown) {
       Toast.show({ type: 'error', text1: t(matterErrorKey(toAppError(caught))) });
     } finally {
       setBusy(null);
+      onBusy?.(false);
     }
   };
 

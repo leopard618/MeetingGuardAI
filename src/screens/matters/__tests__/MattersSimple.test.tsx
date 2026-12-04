@@ -126,6 +126,15 @@ describe('one plain line per request', () => {
     expect(matterLine({ item: { ...ITEM, status: 'done' }, cards: [], language: 'en', t, now: NOW })).toMatchObject({ tone: 'ended', text: 'Finished' });
   });
 
+  it('Dec 3 (user test): a day without a clock time names the day the assistant understood, and why', () => {
+    const dayCard: MatterCard = { ...CARD, slot: null, day: '2026-12-07', reason: 'outside_windows', quote: 'What about next Monday?' };
+    const line = matterLine({ item: { ...ITEM, pendingApprovals: 1 }, cards: [dayCard], language: 'en', t, now: NOW });
+    expect(line).toMatchObject({ tone: 'need', title: 'Carlos asked for Mon, Dec 7', text: 'That day is outside the days this request allows.' });
+    expect(line.book).toBeNull();
+    const after = matterLine({ item: { ...ITEM, pendingApprovals: 1 }, cards: [{ ...dayCard, reason: 'after_end' }], language: 'es', t: (key, options) => i18n.t(key, { ...options, lng: 'es' }), now: NOW });
+    expect(after).toMatchObject({ title: 'Carlos pidió el lun, 7 dic', text: 'Ese día es posterior a la fecha límite de este encargo.' });
+  });
+
   it('a busy time is information, not a booking; the goal card of a booked meeting reads as done', () => {
     const busy = matterLine({ item: ITEM, cards: [{ ...CARD, reason: 'slot_busy' }], language: 'en', t, now: NOW });
     expect(busy.book).toBeNull();
@@ -272,10 +281,12 @@ describe('the request page', () => {
   it('says the result first, shows the emails like a chat, and keeps the rest in the menu', async () => {
     mockService.listOpen.mockResolvedValue([PAGE.matter]);
     mockService.getPage.mockResolvedValue(PAGE);
-    mockReadRecord.mockResolvedValue({ matterId: 'm1', status: 'active', title: '', updatedAt: '', endedAt: null, contacts: [], booking: { start: TODAY_6PM, end: TODAY_6PM, meetingId: 'meet1' }, durationMinutes: 30, nextReminderAt: null, answered: true });
+    mockReadRecord.mockResolvedValue({ matterId: 'm1', status: 'active', title: '', updatedAt: '', endedAt: null, contacts: [], booking: { start: TODAY_6PM, end: TODAY_6PM, meetingId: 'meet1', bookedAt: '2026-12-01T11:57:00.000Z' }, durationMinutes: 30, nextReminderAt: null, answered: true });
+    // the reply, then the confirmation that went out when the meeting was booked (Dec 3 audit: "got a
+    // confirmation" is said only when that email is there)
     mockListMessages.mockResolvedValue([
-      { id: 'a', direction: 'outbound', fromName: null, fromEmail: 'assistant@x', text: 'Hello Vicente, can we meet today at 6 pm?\n\n--\nI am the AI assistant.', at: '2026-12-01T11:35:00.000Z', autoReply: false, senderRole: null, failed: false },
-      { id: 'b', direction: 'inbound', fromName: 'Vicente Maldonado', fromEmail: 'v@example.com', text: 'Yes, perfect, I will be there.\n> Hello', at: '2026-12-01T11:57:00.000Z', autoReply: false, senderRole: 'contact', failed: false },
+      { id: 'b', direction: 'inbound', fromName: 'Vicente Maldonado', fromEmail: 'v@example.com', text: 'Yes, perfect, I will be there.\n> Hello', at: '2026-12-01T11:56:00.000Z', autoReply: false, senderRole: 'contact', failed: false },
+      { id: 'c', direction: 'outbound', fromName: null, fromEmail: 'assistant@x', text: 'Hello Vicente, the meeting is confirmed: today at 6 pm.\n\n--\nI am the AI assistant.', at: '2026-12-01T11:57:03.000Z', autoReply: false, senderRole: null, failed: false },
     ]);
     const options: { headerRight?: () => ReactElement<{ onPress(): void }> }[] = [];
     const navigation = { goBack: jest.fn(), setParams: jest.fn(), navigate: jest.fn(), setOptions: (o: (typeof options)[number]) => options.push(o), addListener: jest.fn(() => jest.fn()) };
@@ -293,7 +304,7 @@ describe('the request page', () => {
       fireEvent.press(screen.getByTestId('matters-page-see-calendar'));
     });
     expect(navigation.navigate).toHaveBeenCalledWith('MeetingDetails', { meetingId: 'meet1' });
-    expect(screen.getByText('Hello Vicente, can we meet today at 6 pm?')).toBeTruthy();
+    expect(screen.getByText('Hello Vicente, the meeting is confirmed: today at 6 pm.')).toBeTruthy();
     expect(screen.getByText('Yes, perfect, I will be there.')).toBeTruthy();
     expect(screen.getByText(/^Your assistant · /)).toBeTruthy();
     expect(screen.getByText(/^Vicente · /)).toBeTruthy();
@@ -508,5 +519,47 @@ describe('the chat names the contact of the request (client test of December 2)'
     expect(screen.getByTestId('matters-chat-in1')).toHaveTextContent(/^Vicente · /);
     // someone who is not a contact of the request keeps the name on their email
     expect(screen.getByTestId('matters-chat-in2')).toHaveTextContent(/^Lucia · /);
+  });
+
+  it("Dec 3 (Dusko's test): the conversation shows the latest 2 emails, and managing stays outside History", async () => {
+    const page = { matter: { ...ITEM, updatedAt: '' }, approvals: [], proposals: [], events: [{ type: 'created', at: '2026-12-01T11:30:00.000Z' }], usage: null, address: 'm-abc@assistant.meetingguard.ai' };
+    mockService.listOpen.mockResolvedValue([page.matter]);
+    mockService.getPage.mockResolvedValue(page);
+    mockReadRecord.mockResolvedValue({ matterId: 'm1', status: 'active', title: '', updatedAt: '', endedAt: null, contacts: [{ name: 'Sven', email: 'sven@example.com' }], booking: null, durationMinutes: 30, nextReminderAt: null, answered: true });
+    const email = (id: string, minute: number, text: string, inbound: boolean) => ({
+      id,
+      direction: inbound ? 'inbound' : 'outbound',
+      fromName: inbound ? 'Sven' : null,
+      fromEmail: inbound ? 'sven@example.com' : 'assistant@x',
+      text,
+      at: `2026-12-01T11:${minute}:00.000Z`,
+      autoReply: false,
+      senderRole: inbound ? 'contact' : null,
+      failed: false,
+    });
+    mockListMessages.mockResolvedValue([email('e1', 30, 'First email', false), email('e2', 35, 'Not tomorrow', true), email('e3', 40, 'Free times', false), email('e4', 45, 'Monday works', true)]);
+    const navigation = { goBack: jest.fn(), setParams: jest.fn(), navigate: jest.fn(), setOptions: jest.fn(), addListener: jest.fn(() => jest.fn()) };
+    await render(
+      <I18nProvider>
+        <PaperProvider>
+          <MattersScreen route={{ params: { matterId: 'm1' } }} navigation={navigation} />
+        </PaperProvider>
+      </I18nProvider>,
+    );
+    // folded: only the latest two emails
+    expect(screen.queryByTestId('matters-chat-e1')).toBeNull();
+    expect(screen.queryByTestId('matters-chat-e2')).toBeNull();
+    expect(screen.getByTestId('matters-chat-e3')).toBeTruthy();
+    expect(screen.getByTestId('matters-chat-e4')).toBeTruthy();
+    expect(screen.getByTestId('matters-chat-toggle')).toHaveTextContent(/Show all 4 emails$/);
+    await act(async () => {
+      fireEvent.press(screen.getByTestId('matters-chat-toggle'));
+    });
+    expect(screen.getByTestId('matters-chat-e1')).toBeTruthy();
+    expect(screen.getByTestId('matters-chat-e2')).toBeTruthy();
+    expect(screen.getByTestId('matters-chat-toggle')).toHaveTextContent(/Show only the latest$/);
+    // History folded: Pause, Add an email, Cancel and Delete are still on the page
+    expect(screen.queryByTestId('matters-history')).toBeNull();
+    for (const id of ['matters-page-status', 'matters-page-add-email', 'matters-page-cancel', 'matters-page-delete']) expect(screen.getByTestId(id)).toBeTruthy();
   });
 });

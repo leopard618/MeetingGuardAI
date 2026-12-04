@@ -311,12 +311,14 @@ export function useMatterVoice(handlers: MatterVoiceHandlers): MatterVoice {
     };
   };
 
-  // leaving the screen stops the voice
+  // leaving the screen stops the voice. Dec 3 audit: only what THIS voice is saying (Speech.stop is
+  // global): the ask panel unmounting when a dictated request goes on to its draft cut the screen's
+  // read-back of that draft.
   useEffect(
     () => () => {
       generation.current += 1;
       try {
-        void Speech.stop();
+        if (speakingRef.current) void Speech.stop();
         player.current?.remove();
       } catch {
         // nothing to stop
