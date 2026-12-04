@@ -37,6 +37,7 @@ import {
 } from '../shared/aiContract';
 import { addDaysToLocalDate, toLocalDateTime, zonedDateTimeToUtcIso } from '../shared/time';
 import { isValidTimeZone } from '../assistant/time';
+import { EmailSendError, UNCERTAIN_SEND_KINDS } from './email';
 import { event, matterError, readable, requireCaller, requireSignedIn, type MatterCaller, type MatterDeps } from './handlers';
 import { MATTER_PREFS_COLLECTION, MATTER_LIMITS, draftHash, mailboxOf, type MatterDoc } from './model';
 import { SUMMARY_TEXT, readBack } from './text';
@@ -353,7 +354,13 @@ export async function runDailySummaries(deps: MatterDeps, limit: number): Promis
     const uid = record.uid;
     const due = record.summaryNextAt ? Date.parse(record.summaryNextAt) : now.getTime();
     let claimed = false;
+    let sending = false;
     try {
+      // audit of December 3: an account taken off the tester list gets no summary (looked at again the next day)
+      if (!deps.allowed(uid)) {
+        await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso);
+        continue;
+      }
       const running = (await deps.store.listMatters(uid, ['active', 'paused'])).filter(({ doc }) => doc.mandate?.copyOwner === 'daily_summary');
       if (running.length === 0) {
         await deps.prefs.setSummaryNext(uid, null, nowIso);
@@ -373,6 +380,7 @@ export async function runDailySummaries(deps: MatterDeps, limit: number): Promis
       await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso);
       claimed = true;
       if (owner?.ownerEmail && blocks.length) {
+        sending = true;
         await sendSummary(uid, owner, blocks, language, deps);
         sent += 1;
       }
@@ -380,9 +388,12 @@ export async function runDailySummaries(deps: MatterDeps, limit: number): Promis
       // tried again on the next ticks for SUMMARY_RETRY_MS, then that day's summary is skipped
       // (never an attempt every 15 minutes for ever)
       const giveUp = now.getTime() - due >= SUMMARY_RETRY_MS;
-      logger.error('matters.summary_failed', { uid, giveUp, errorName: error instanceof Error ? error.name : 'unknown' });
+      // audit of December 3: a send that timed out may have gone out, so it is not tried again
+      // (before, a timeout sent the same summary on every tick of that hour); only a clear refusal is
+      const maybeSent = sending && !(error instanceof EmailSendError && !UNCERTAIN_SEND_KINDS.has(error.kind));
+      logger.error('matters.summary_failed', { uid, giveUp, maybeSent, errorName: error instanceof Error ? error.name : 'unknown' });
       try {
-        if (claimed && !giveUp) await deps.prefs.setSummaryNext(uid, new Date(due).toISOString(), nowIso);
+        if (claimed && !giveUp && !maybeSent) await deps.prefs.setSummaryNext(uid, new Date(due).toISOString(), nowIso);
         else if (!claimed && giveUp) await deps.prefs.setSummaryNext(uid, nextSummaryAt(record.prefs.summaryTime, record.timeZone, now), nowIso);
       } catch {
         // the next tick reads the record again

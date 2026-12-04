@@ -677,6 +677,12 @@ export const matterMessageSchema = z
     readClaimedAt: isoDateTimeSchema.nullable().default(null),
     /** What the read decided, as a category (the intent, or why it was not read). */
     readOutcome: z.string().max(40).nullable().default(null),
+    /**
+     * Audit of December 3, inbound only: the UTC offset of the sender's own clock in minutes, from
+     * the email's Date header ("+0100" is 60); null when the email does not say. "Tomorrow" in a
+     * reply counts from the sender's day (read.ts referenceDay).
+     */
+    sentOffsetMinutes: z.number().int().min(-840).max(840).nullable().default(null),
   })
   .strict();
 
@@ -730,6 +736,8 @@ export const matterApprovalSchema = z
     decidedAt: isoDateTimeSchema.nullable(),
     /** A3, time_proposal: the time read from the reply (approving books it); null otherwise. */
     slot: slotSchema.nullable().default(null),
+    /** Dec 3, time_proposal without a clock time: the day the contact asked for (YYYY-MM-DD, the mandate's zone). */
+    day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().default(null),
     /** A3, reply_draft: the free times this email offers (stored on the matter when it is sent). */
     offers: z.array(slotSchema).max(MATTER_LIMITS.maxOfferedSlots).default([]),
   })
@@ -847,6 +855,18 @@ export function messageIdKey(rfcMessageId: string): string {
   const bare = rfcMessageId.trim().replace(/^<|>$/g, '').trim();
   return createHash('sha256').update(bare).digest('hex');
 }
+
+/**
+ * The key of the marker that says "this matter already holds this email" (inboundEmails, next to
+ * the provider's marker): the same email, with the sender's own Message-ID, delivered again under
+ * a new provider id is stored, read and answered once (audit of December 3).
+ */
+export function inboundMessageKey(matterId: string, rfcMessageId: string): string {
+  const bare = rfcMessageId.trim().replace(/^<|>$/g, '').trim();
+  return `mid_${createHash('sha256').update(`${matterId}:${bare}`).digest('hex')}`;
+}
+/** How long that marker is kept: longer than any matter runs and keeps its emails. */
+export const SAME_EMAIL_MARKER_DAYS = 400;
 
 // ---------------------------------------------------------------------------------------------
 // A4: retention, spend and the monthly allowance

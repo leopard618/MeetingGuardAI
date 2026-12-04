@@ -2421,6 +2421,13 @@ export const MATTER_APPROVAL_REASONS = [
   // client feedback: the owner confirmed a time themselves, by email in the matter's thread
   /** The owner's own email confirms or proposes this time: they book it with one tap (never on its own). */
   'owner_confirmed',
+  // audit of December 3
+  /** A reply or a confirmation could not be sent: the card is back so the owner can send it again. */
+  'send_failed',
+  /** A meeting is already booked and the contact asks to change it (with the new time when they named one: approving moves the meeting). */
+  'booked_change',
+  /** The reply names another time zone ("10 am CET", "my time"): the owner reads it and decides. */
+  'other_zone',
 ] as const;
 export type MatterApprovalReason = (typeof MATTER_APPROVAL_REASONS)[number];
 
@@ -2472,6 +2479,8 @@ export const matterApprovalViewSchema = z.object({
   createdAt: z.string(),
   /** A3, time_proposal: the time the contact proposed (approving books it, when it can be booked). */
   slot: matterSlotSchema.nullable().optional().catch(null),
+  /** Dec 3, time_proposal without a clock time: the day the contact asked for (YYYY-MM-DD, the request's zone). */
+  day: z.string().nullable().optional().catch(null),
 });
 export type MatterApprovalView = z.infer<typeof matterApprovalViewSchema> & { id: string };
 
@@ -2589,7 +2598,8 @@ export type MatterViewResponse = z.infer<typeof matterViewResponseSchema>;
 
 // A3: pause, resume and change a running matter; questions by voice or text; the natural voice.
 
-export const MATTER_STATUS_ACTIONS = ['pause', 'resume'] as const;
+/** finish (audit of December 3): the owner marks a running matter as done; nothing more is read or sent. */
+export const MATTER_STATUS_ACTIONS = ['pause', 'resume', 'finish'] as const;
 export type MatterStatusAction = (typeof MATTER_STATUS_ACTIONS)[number];
 
 export const matterSetStatusRequestSchema = z.object({ matterId: matterIdSchema, action: z.enum(MATTER_STATUS_ACTIONS) }).strict();
@@ -2867,8 +2877,33 @@ export const MATTER_ERROR_HTTPS_CODES = {
   consent_required: 'failed-precondition',
 } as const satisfies Record<MatterErrorCode, string>;
 
-/** A4: a rate_limited error says which limit (limit). */
-export const matterErrorDetailsSchema = z.object({ reason: z.enum(MATTER_ERROR_CODES), limit: z.enum(MATTER_LIMIT_KINDS).optional() });
+/**
+ * Audit of December 3: why a not_allowed answer refused, when the client can say it better than
+ * "this is outside what you confirmed". Lenient: a client that does not know the value shows the
+ * general text.
+ */
+export const MATTER_REFUSAL_WHYS = [
+  /** The time is no longer free in the owner's calendar. */
+  'slot_busy',
+  /** The time has already passed. */
+  'slot_passed',
+  /** The matter is paused or has ended. */
+  'not_active',
+  /** A meeting is already booked at another time (move it instead). */
+  'already_booked',
+  /** The first email has not gone out, so nothing can be sent in this matter yet. */
+  'first_email_not_sent',
+  /** The booked meeting is no longer in the calendar. */
+  'meeting_missing',
+] as const;
+export type MatterRefusalWhy = (typeof MATTER_REFUSAL_WHYS)[number];
+
+/** A4: a rate_limited error says which limit (limit); a not_allowed one may say why (why). */
+export const matterErrorDetailsSchema = z.object({
+  reason: z.enum(MATTER_ERROR_CODES),
+  limit: z.enum(MATTER_LIMIT_KINDS).optional(),
+  why: z.enum(MATTER_REFUSAL_WHYS).optional().catch(undefined),
+});
 export type MatterErrorDetails = z.infer<typeof matterErrorDetailsSchema>;
 
 // ---------------------------------------------------------------------------------------------

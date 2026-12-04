@@ -86,6 +86,8 @@ export class FakeMatterStore implements MatterStore {
     this.matters.set(k, structuredClone(doc));
     this.events.set(k, [event]);
     this.addresses.set(doc.replyToken, { uid, matterId });
+    // a draft nobody confirms or cancels is deleted after the retention period
+    if (doc.status === 'draft') this.retention.set(matterId, { uid, matterId, endedAt: doc.createdAt });
     return true;
   }
 
@@ -176,18 +178,23 @@ export class FakeMatterStore implements MatterStore {
     return this.messageIds.get(key) ?? null;
   }
 
-  async addInboundMessage(uid: string, matterId: string, message: MatterMessage, event: MatterEvent, marker: InboundMarker, patch?: Partial<MatterDoc>) {
+  async addInboundMessage(uid: string, matterId: string, message: MatterMessage, event: MatterEvent, marker: InboundMarker, patch?: Partial<MatterDoc>, sameEmail?: { key: string; expiresAt: string } | null) {
     const k = this.key(uid, matterId);
     const current = this.matters.get(k);
     if (!current) throw new Error('no matter');
     // one batch: the marker's create() fails the whole write when it exists
     if (this.inbound.has(marker.providerId)) return 'duplicate' as const;
+    // the same email (its own Message-ID) under another provider id
+    if (sameEmail && this.inbound.has(sameEmail.key)) return 'duplicate' as const;
     if (this.failNextInboundWrite) {
       this.failNextInboundWrite = false;
       throw new Error('write failed');
     }
     const id = `x${this.next++}`;
     this.inbound.add(marker.providerId);
+    if (sameEmail) this.inbound.add(sameEmail.key);
+    // it waits for the model read: queued from the start
+    if (message.readState === 'none') this.readQueue.set(`${matterId}_${id}`, { uid, matterId, messageId: id, claimedAt: message.at, attempts: 0 });
     this.messages.set(k, [...(this.messages.get(k) ?? []), this.stored(message, id)]);
     this.events.set(k, [...(this.events.get(k) ?? []), { ...event, messageId: id }]);
     this.matters.set(k, { ...current, ...patch, updatedAt: message.at });
@@ -246,17 +253,17 @@ export class FakeMatterStore implements MatterStore {
     return { state: 'claimed', message: stored, attempts: decision.attempts };
   }
 
-  async expireReplyDrafts(uid: string, matterId: string, nowIso: string) {
+  async expireCards(uid: string, matterId: string, nowIso: string, match: (card: MatterApproval, id: string) => boolean) {
     const k = this.key(uid, matterId);
     let count = 0;
     for (const [id, card] of this.cardMap(k)) {
-      if (card.status === 'pending' && card.kind === 'reply_draft') {
+      if (card.status === 'pending' && match(card, id)) {
         this.cardMap(k).set(id, { ...card, status: 'expired', updatedAt: nowIso, decidedAt: nowIso });
         count += 1;
       }
     }
     const matter = this.matters.get(k);
-    if (count && matter) this.matters.set(k, { ...matter, pendingApprovals: matter.pendingApprovals - count, updatedAt: nowIso });
+    if (count && matter) this.matters.set(k, { ...matter, pendingApprovals: Math.max(0, matter.pendingApprovals - count), updatedAt: nowIso });
     return count;
   }
 
@@ -430,6 +437,14 @@ export class FakeMatterStore implements MatterStore {
     return 'ok' as const;
   }
 
+  async releaseSend(uid: string, dayKey: string | null, monthKey: string) {
+    const dayK = `${uid}/${dayKey}`;
+    const monthK = `${uid}/${monthKey}`;
+    const month = { ...(this.monthly.get(monthK) ?? EMPTY_MONTHLY) };
+    if (dayKey !== null && (this.sends.get(dayK) ?? 0) > 0) this.sends.set(dayK, (this.sends.get(dayK) ?? 0) - 1);
+    if (month.emails > 0) this.monthly.set(monthK, { ...month, emails: month.emails - 1 });
+  }
+
   async dueRetention(beforeIso: string, limit: number) {
     return [...this.retention.values()].filter((r) => r.endedAt <= beforeIso).sort((a, b) => a.endedAt.localeCompare(b.endedAt)).slice(0, limit);
   }
@@ -441,6 +456,17 @@ export class FakeMatterStore implements MatterStore {
       this.retention.delete(matterId);
       return 'gone' as const;
     }
+    if (current.status === 'draft') {
+      // a draft revised after its entry was written waits that long again from its last change
+      const entry = this.retention.get(matterId)?.endedAt ?? '';
+      if (current.updatedAt > entry) {
+        this.retention.set(matterId, { uid, matterId, endedAt: current.updatedAt });
+        return 'not_ended' as const;
+      }
+      // never confirmed, never cancelled: the whole draft goes
+      await this.deleteMatter(uid, matterId);
+      return 'draft_deleted' as const;
+    }
     if (current.status !== 'done' && current.status !== 'cancelled') {
       this.retention.delete(matterId);
       return 'not_ended' as const;
@@ -449,7 +475,7 @@ export class FakeMatterStore implements MatterStore {
     this.proposals.delete(k);
     for (const [id, card] of this.cardMap(k)) this.cardMap(k).set(id, { ...card, draft: null, quote: null, from: null, threading: null, updatedAt: nowIso });
     this.dropLookups(uid, matterId, current.replyToken);
-    this.matters.set(k, { ...current, firstEmail: null, purgedAt: nowIso, updatedAt: nowIso });
+    this.matters.set(k, { ...current, firstEmail: null, watch: null, purgedAt: nowIso, updatedAt: nowIso });
     this.events.set(k, [...(this.events.get(k) ?? []), { type: 'emails_deleted', at: nowIso, messageId: null, detail: '' }]);
     this.retention.delete(matterId);
     return 'purged' as const;
@@ -622,8 +648,14 @@ export const CALLER = {
   signInProvider: 'password',
 };
 
-/** A Postmark inbound webhook body (the documented shape, trimmed). */
+/**
+ * A Postmark inbound webhook body (the documented shape, trimmed). Every real email has its own
+ * Message-ID, and the same one delivered twice is stored once (audit of December 3): a test that
+ * gives the email its own provider id (MessageID) gets its own Message-ID header with it, unless
+ * it sets the headers itself.
+ */
 export function inboundPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const ownId = !('Headers' in overrides) && typeof overrides.MessageID === 'string' ? `<CAF=${overrides.MessageID}@mail.gmail.com>` : '<CAF=abc123@mail.gmail.com>';
   return {
     FromName: 'Carlos Ruiz',
     MessageStream: 'inbound',
@@ -646,7 +678,7 @@ export function inboundPayload(overrides: Record<string, unknown> = {}): Record<
     StrippedTextReply: 'Here it is.',
     Tag: '',
     Headers: [
-      { Name: 'Message-ID', Value: '<CAF=abc123@mail.gmail.com>' },
+      { Name: 'Message-ID', Value: ownId },
       { Name: 'In-Reply-To', Value: '<m1.r1@assistant.meetingguard.ai>' },
       { Name: 'References', Value: '<m1.r1@assistant.meetingguard.ai>' },
     ],

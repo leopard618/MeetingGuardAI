@@ -10,6 +10,10 @@
  * matterSetStatus resume  paused -> active (the switch and the tester list: it may send again).
  *                         The follow-up interval counts from the resume (resumedAt), so it never
  *                         chases the moment it resumes. Past its end date it closes as ended.
+ *                         Audit of December 3: the contact's newest email that arrived while it
+ *                         was paused, when nothing was sent after it, is queued for the read
+ *                         (matterTick reads it within 15 minutes). Before, such a reply was never
+ *                         read: no card, no booking, and the follow-ups stopped.
  * matterChange text       the owner's words for a change ("move the deadline to Monday"): the whole
  *                         mandate is drafted again by the same code as a new matter, from the
  *                         matter's words plus the change, and read back. It is only a pending
@@ -27,9 +31,9 @@
 import * as logger from 'firebase-functions/logger';
 
 import { matterChangeRequestSchema, matterSetStatusRequestSchema, usageDayKey, type MatterDraftResponse, type MatterSetStatusResponse } from '../shared/aiContract';
-import { changeView, event, matterError, readable, requireCaller, requireSignedIn, runDraft, type MatterCaller, type MatterDeps, type Tokens } from './handlers';
+import { PAUSED_OUTCOME, changeView, closeCards, event, matterError, readable, requireCaller, requireSignedIn, runDraft, type MatterCaller, type MatterDeps, type Tokens } from './handlers';
 import { prefsOf, requireConsent, scheduleDailySummary } from './settings';
-import { MATTER_LIMITS, changeHash, draftHash, mailboxOf, withModelCall, type MatterDoc, type PendingChange } from './model';
+import { MATTER_LIMITS, READ_STALE_MS, changeHash, draftHash, mailboxOf, withModelCall, type MatterDoc, type PendingChange } from './model';
 import { nextActionAt } from './schedule';
 import { proposedSlots } from './scheduling';
 import { QUESTIONS, readBack } from './text';
@@ -40,6 +44,26 @@ import { QUESTIONS, readBack } from './text';
 
 type StatusOutcome = { kind: 'not_found' } | { kind: 'invalid'; message: string } | { kind: 'done'; status: MatterDoc['status'] };
 
+/** Emails looked at for the contact's newest one when a matter resumes. */
+const RESUME_MESSAGES = 30;
+/** Read outcomes of an email that was kept without a read because its matter was not running. */
+const KEPT_UNREAD = new Set<string | null>([PAUSED_OUTCOME, 'not_active', null]);
+
+/**
+ * The contact's newest email when it arrived while the matter was paused and nothing was sent
+ * after it: the one to read when the matter runs again. null when there is none.
+ */
+async function unreadWhilePaused(uid: string, matterId: string, deps: MatterDeps): Promise<string | null> {
+  const thread = await deps.store.listMessages(uid, matterId, RESUME_MESSAGES);
+  for (const message of [...thread].reverse()) {
+    // our own later email answers whatever came before it
+    if (message.direction === 'outbound') return null;
+    if (message.senderRole !== 'contact' || message.autoReply) continue;
+    return message.readState === 'skipped' && KEPT_UNREAD.has(message.readOutcome ?? null) ? message.id : null;
+  }
+  return null;
+}
+
 export function handleMatterSetStatus(callerIn: MatterCaller | null, data: unknown, deps: MatterDeps): Promise<MatterSetStatusResponse> {
   return readable(async () => {
     const parsed = matterSetStatusRequestSchema.safeParse(data);
@@ -49,6 +73,15 @@ export function handleMatterSetStatus(callerIn: MatterCaller | null, data: unkno
     const { matterId, action } = parsed.data;
     const now = deps.now();
     const nowIso = now.toISOString();
+    let unread: string | null = null;
+    if (action === 'resume') {
+      try {
+        unread = await unreadWhilePaused(caller.uid, matterId, deps);
+      } catch (error) {
+        // the resume itself must not fail because of it
+        logger.warn('matters.resume_unread_failed', { uid: caller.uid, matterId, errorName: error instanceof Error ? error.name : 'unknown' });
+      }
+    }
     const outcome = await deps.store.updateMatter<StatusOutcome>(caller.uid, matterId, (doc) => {
       if (!doc) return { result: { kind: 'not_found' } };
       if (action === 'pause') {
@@ -58,6 +91,18 @@ export function handleMatterSetStatus(callerIn: MatterCaller | null, data: unkno
           result: { kind: 'done', status: 'paused' },
           patch: { status: 'paused', updatedAt: nowIso },
           events: [event('paused', nowIso)],
+          schedule: { nextActionAt: null },
+        };
+      }
+      if (action === 'finish') {
+        // audit of December 3: the owner marks a running matter as done (before, only the "goal
+        // looks reached" card could, and a booking made one every time)
+        if (doc.status === 'done' || doc.status === 'cancelled') return { result: { kind: 'done', status: doc.status } };
+        if (doc.status !== 'active' && doc.status !== 'paused') return { result: { kind: 'invalid', message: 'Only a running matter can be marked as done.' } };
+        return {
+          result: { kind: 'done', status: 'done' },
+          patch: { status: 'done', stopReason: 'goal_reached', endedAt: nowIso, followUpClaim: null, updatedAt: nowIso },
+          events: [event('status_changed', nowIso, 'goal_reached')],
           schedule: { nextActionAt: null },
         };
       }
@@ -77,10 +122,19 @@ export function handleMatterSetStatus(callerIn: MatterCaller | null, data: unkno
         patch: { status: 'active', resumedAt: nowIso, updatedAt: nowIso },
         events: [event('resumed', nowIso)],
         schedule: { nextActionAt: nextActionAt(next) },
+        // the reply that waited: unread again and on the read queue, due at matterTick's next run
+        ...(unread
+          ? {
+              message: { id: unread, patch: { readState: 'none' as const, readOutcome: null } },
+              readQueue: { messageId: unread, doc: { uid: caller.uid, matterId, messageId: unread, claimedAt: new Date(now.getTime() - READ_STALE_MS).toISOString(), attempts: 0 } },
+            }
+          : {}),
       };
     });
     if (outcome.kind === 'not_found') throw matterError('not_found');
     if (outcome.kind === 'invalid') throw matterError('invalid_request', outcome.message);
+    // a matter that ended keeps no card waiting
+    if (outcome.status === 'done' || outcome.status === 'cancelled') await closeCards(deps, caller.uid, matterId, nowIso);
     logger.info('matters.status_set', { uid: caller.uid, matterId, action, status: outcome.status });
     return { matterId, status: outcome.status };
   });

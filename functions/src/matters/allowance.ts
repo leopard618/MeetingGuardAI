@@ -31,6 +31,20 @@ export async function claimSend(deps: MatterDeps, uid: string, now: Date): Promi
   return deps.store.consumeSend(uid, usageDayKey(now), deps.dailySendLimit ?? DEFAULT_DAILY_SENDS, monthKeyOf(now), deps.monthly?.emails ?? null, now.toISOString());
 }
 
+/**
+ * Gives one claimed send back (audit of December 3): the email was clearly refused, or the step it
+ * was claimed for did not happen. Before, such sends still used up the day's cap and the month's
+ * emails, and a follow-up that failed every hour emptied the month. `now` is the claim's time, so
+ * the same day and month are credited. An uncertain send is never given back.
+ */
+export async function releaseSend(deps: MatterDeps, uid: string, now: Date): Promise<void> {
+  try {
+    await deps.store.releaseSend(uid, usageDayKey(now), monthKeyOf(now), now.toISOString());
+  } catch {
+    // a count that stays one too high is the safe side
+  }
+}
+
 /** Claims `seconds` of natural voice on the month's allowance; false = over it (nothing counted). */
 export async function claimVoice(deps: MatterDeps, uid: string, now: Date, seconds: number): Promise<boolean> {
   if (!deps.monthly) return true;

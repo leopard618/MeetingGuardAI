@@ -48,14 +48,16 @@ import {
 } from '../shared/aiContract';
 import { createHash } from 'node:crypto';
 
-import { isValidTimeZone, toLocalDateTime } from '../shared/time';
+import { addDaysToLocalDate, isValidTimeZone, toLocalDateTime, zonedDateTimeToUtcIso } from '../shared/time';
 import { UpstreamError } from '../assistant/errors';
 import { safetyIdentifierFor } from '../assistant/llm';
+import { weekdayOf } from '../commitments/due';
 import { buildCommitmentTaskDoc, defaultSchedule } from '../commitments/taskDoc';
 import {
   BUDGET_CHARS_PER_UNIT,
   GlobalBudgetExhaustedError,
   acquireGlobalBudget,
+  closeCards,
   event,
   limitError,
   matterError,
@@ -68,7 +70,7 @@ import {
   type MatterDeps,
 } from './handlers';
 import { INACTIVE_RECIPIENT_CODE, UNCERTAIN_SEND_KINDS, EmailSendError, composeMatterEmail, fromHeader, newMessageId, senderFor, type OutboundEmail } from './email';
-import { claimSend } from './allowance';
+import { claimSend, releaseSend } from './allowance';
 import { COST_RATES, spendAllows } from './cost';
 import { guardReply } from './guard';
 import { purgeDue } from './retention';
@@ -92,14 +94,17 @@ import {
   type StoredMessage,
   withModelCall,
 } from './model';
-import { autoSendDecision, decideRead, parseAssessment, readDataChars, readRequest, type CardSpec, type ProposalSpec, type SchedulingIntent } from './read';
-import { allowedRanges, fitSlot, loadBusy, offerSlots, searchBounds, type SlotFit, type TimeRange } from './availability';
-import { readMeetingTimes, readRangeOf, resolvePick } from './scheduling';
+import { PROPOSED_WEEKDAYS, autoSendDecision, decideRead, parseAssessment, readDataChars, readRequest, referenceDay, type CardSpec, type ProposalSpec, type ProposedTime, type SchedulingIntent } from './read';
+import { allowedRanges, fitSlot, hasTimeOn, loadBusy, offerSlots, searchBounds, type SlotFit, type TimeRange } from './availability';
+import { isPlainYes, readReply, readWords, type ReplyReading } from './reading';
+import { proposedSlots, rangeOf, resolvePick } from './scheduling';
 import { followUpDueAt, inWorkingHours, nextActionAt, nextWorkingSlot } from './schedule';
+// a cycle with write.ts (it uses cardDoc and sendCard from here): both are only called, never run at load
+import { moveBooking } from './write';
 import { checkSend } from './sendCheck';
 import { prefsOf, runDailySummaries, workingHoursOf } from './settings';
 import type { CardUpdate } from './store';
-import { confirmationText, followUpText, formatInstant, matterTaskOrigin, meetingOrigin, meetingTitle, offerTimesText, quoteBelow, replySubject, senderName } from './text';
+import { confirmationText, followUpText, formatInstant, matterTaskOrigin, meetingOrigin, meetingTitle, offerTimesText, quoteBelow, replySubject, senderName, zoneLabel } from './text';
 
 /** Per matter and UTC day (section 4.7 of the A2 plan). */
 export const MATTER_CAPS = { readsPerDay: 10, autoRepliesPerDay: 3, exchangesPerDay: 6 } as const;
@@ -136,8 +141,15 @@ export function cardDoc(spec: Pick<MatterApproval, 'kind' | 'reason' | 'quote'> 
     offers: [],
     ...spec,
     slot: spec.slot ?? null,
+    day: spec.day ?? null,
   };
 }
+
+/** A reply drafted from an email of the contact (its sourceMessageId), which a newer email of theirs puts out of context. */
+export const draftedFromOlderEmail = (card: MatterApproval): boolean =>
+  card.kind === 'reply_draft' && card.sourceMessageId !== null && card.reason !== 'owner_message' && card.reason !== 'meeting_moved';
+/** A time the contact proposed, which a newer word of theirs about the time, or a booking, puts out of date. */
+export const olderTimeCard = (card: MatterApproval): boolean => card.kind === 'time_proposal' && card.reason !== 'owner_confirmed';
 
 function senderLabel(message: StoredMessage): string {
   return message.from.name ? `${message.from.name} <${message.from.email}>` : message.from.email;
@@ -174,6 +186,17 @@ export async function handleInboundRead(ref: MessageRef, deps: MatterDeps, optio
     // queue entry, so matterTick reads it once the switch is on again.
     await deps.store.updateMatter(uid, matterId, (doc) =>
       doc ? { result: null, readQueue: { messageId, doc: { uid, matterId, messageId, claimedAt: nowIso, attempts: 0 } } } : { result: null },
+    );
+    return 'deferred';
+  }
+  if (!deps.allowed(uid)) {
+    // audit of December 3: an account taken off the tester list is stopped here too (before, its
+    // running matters kept reading, answering and booking). No model call; the reply waits unread
+    // and is looked at again every hour, so it is read once the account is back on the list
+    const matter = await deps.store.getMatter(uid, matterId);
+    if (!matter || matter.status !== 'active') return finishWithout(ref, deps, 'not_active', 'skipped');
+    await deps.store.updateMatter(uid, matterId, (doc) =>
+      doc ? { result: null, readQueue: { messageId, doc: { uid, matterId, messageId, claimedAt: iso(now.getTime() + RETRY_LATER_MS - READ_STALE_MS), attempts: 0 } } } : { result: null },
     );
     return 'deferred';
   }
@@ -292,7 +315,12 @@ async function readOwnerTime(ref: MessageRef, message: StoredMessage, matter: Ma
   }
   const decision = decideRead({ assessment: parseAssessment(args), matter, email: message, contactName: contact.name });
   const intent = decision.scheduling?.kind === 'pick' ? decision.scheduling : null;
-  const slot = intent ? resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone: mandate.timeZone, durationMinutes: meeting.durationMinutes, within: planDays(mandate, now) }) : null;
+  const slot = intent
+    ? resolvePick({ words: intent.words ?? intent.quote, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone: mandate.timeZone, durationMinutes: meeting.durationMinutes, within: planDays(mandate, now), day: referenceDay(message, mandate.timeZone) })
+    : null;
+  // audit of December 3: only an email that is proven to come from the owner says "You confirmed
+  // this time"; one that only carries their address is shown as unverified
+  const verified = message.auth?.verdict === 'trusted';
   let card: CardSpec | null = null;
   if (intent && slot) {
     // the owner chose it, so only "free and still ahead" counts (as when they book a card)
@@ -300,7 +328,7 @@ async function readOwnerTime(ref: MessageRef, message: StoredMessage, matter: Ma
     const fit = fitSlot(slot, { busy, allowed: [{ start: now.getTime(), end: Number.MAX_SAFE_INTEGER }], fromMs: now.getTime(), endsAtMs: Number.MAX_SAFE_INTEGER });
     // a card for this time already waits (the contact proposed it): that one books it, no second card
     const waiting = (await deps.store.listCards(uid, matterId, 'pending')).some((c) => c.doc.kind === 'time_proposal' && c.doc.slot?.start === slot.start);
-    if (!waiting && (fit === 'ok' || fit === 'slot_busy')) card = { kind: 'time_proposal', reason: fit === 'ok' ? 'owner_confirmed' : 'slot_busy', quote: intent.quote, slot };
+    if (!waiting && (fit === 'ok' || fit === 'slot_busy')) card = { kind: 'time_proposal', reason: fit !== 'ok' ? 'slot_busy' : verified ? 'owner_confirmed' : 'unverified_sender', quote: intent.quote, slot };
   }
   const cardId = deps.store.newDocId();
   const from = senderLabel(message);
@@ -333,8 +361,10 @@ async function readClaimed(ref: MessageRef, message: StoredMessage, deps: Matter
   const contact = message.senderRole === 'contact' ? contactOf(matter, message.from.email) : null;
   if (!contact) return finishWithout(ref, deps, 'new_person', 'done', [{ kind: 'new_person', reason: 'new_person', quote: null }], senderLabel(message));
 
-  // a newer email of the contact: older reply drafts are out of context
-  await deps.store.expireReplyDrafts(uid, matterId, nowIso);
+  // a newer email of the contact: replies drafted from an older email of theirs are out of
+  // context. Never the owner's own emails that wait to be sent ("write to them", "the meeting
+  // moved") nor a booking confirmation: those said nothing about that older email (Dec 3)
+  await deps.store.expireCards(uid, matterId, nowIso, draftedFromOlderEmail);
 
   // the day's caps, counted in a transaction: model reads per matter, and a loop guard; A4: the
   // user's spending cap of the day counts like the read cap (one card, the replies kept unread)
@@ -385,45 +415,70 @@ async function readClaimed(ref: MessageRef, message: StoredMessage, deps: Matter
 
   // a reply draft: composed, guarded and checked by code
   let reply: { card: MatterApproval; cardId: string; auto: boolean } | null = null;
-  if (decision.replyBody) {
-    reply = await prepareReply({ uid, matterId, messageId, matter, message, contactEmail: contact.email, body: decision.replyBody, deps, dayKey });
-  }
-  // A3: the calendar. Free times go out like a reply draft (the same card, caps and send check);
-  // a time to book is booked after this read is finished and stored (bookSlot)
-  let toBook: Slot | null = null;
-  if (decision.scheduling) {
-    const plan = await planScheduling({ uid, matterId, messageId, matter, message, contact, intent: decision.scheduling, deps, dayKey });
-    if (plan.kind === 'offer') reply = plan.reply;
-    else if (plan.kind === 'card') decision.cards.push(plan.card);
-    else toBook = plan.slot;
-  }
-
-  const cardIds = decision.cards.map(() => deps.store.newDocId());
+  // audit of December 3: an automatic reply claims its send when it is prepared; when the read
+  // then does not finish (an error, or the matter stopped meanwhile) that send is given back
+  const giveBack = async (): Promise<void> => {
+    if (reply?.auto) await releaseSend(deps, uid, now);
+  };
+  let toBook: { slot: Slot; own: boolean } | null = null;
+  const cardIds: string[] = [];
   const from = senderLabel(message);
-  const finished = await deps.store.updateMatter<'finished' | 'gone'>(uid, matterId, (doc) => {
-    const done = { message: { id: messageId, patch: { readState: 'done' as const, readOutcome: decision.outcome } }, readQueue: { messageId, doc: null } };
-    if (!doc || doc.status !== 'active') return { result: 'gone', ...done };
-    const cards: { id: string; doc: MatterApproval }[] = decision.cards.map((spec, i) => ({ id: cardIds[i]!, doc: cardDoc({ ...spec, slot: spec.slot ?? null, from, sourceMessageId: messageId }, nowIso) }));
-    if (reply) cards.push({ id: reply.cardId, doc: reply.card });
-    const proposals = decision.proposals.map((spec, i) => ({ id: proposalIdFor(matterId, messageId, i), doc: proposalDoc(spec, messageId, nowIso) }));
-    const pending = cards.filter((c) => c.doc.status === 'pending').length;
-    const events: MatterEvent[] = [event('reply_read', nowIso, decision.outcome)];
-    if (proposals.length) events.push(event('commitment_proposed', nowIso, String(proposals.length)));
-    if (reply && reply.card.offers.length) events.push(event('times_offered', nowIso, String(reply.card.offers.length)));
-    for (const card of cards) if (card.doc.status === 'pending') events.push(event('approval_requested', nowIso, card.doc.kind));
-    // A3: the read's model call counts on the matter's usage (its cost)
-    const patch: Partial<MatterDoc> = { pendingApprovals: doc.pendingApprovals + pending, updatedAt: nowIso, usage: withModelCall(doc.usage, completion.usage) };
-    if (reply?.auto) {
-      const counts = countsFor(doc.dailyCounts, dayKey);
-      counts.autoReplies += 1;
-      patch.dailyCounts = counts;
+  /** Stores what the read decided, in one transaction with the message's read state. */
+  const finishRead = (): Promise<'finished' | 'gone'> =>
+    deps.store.updateMatter<'finished' | 'gone'>(uid, matterId, (doc) => {
+      const done = { message: { id: messageId, patch: { readState: 'done' as const, readOutcome: decision.outcome } }, readQueue: { messageId, doc: null } };
+      if (!doc || doc.status !== 'active') return { result: 'gone', ...done };
+      const cards: { id: string; doc: MatterApproval }[] = decision.cards.map((spec, i) => ({ id: cardIds[i]!, doc: cardDoc({ ...spec, slot: spec.slot ?? null, from, sourceMessageId: messageId }, nowIso) }));
+      if (reply) cards.push({ id: reply.cardId, doc: reply.card });
+      const proposals = decision.proposals.map((spec, i) => ({ id: proposalIdFor(matterId, messageId, i), doc: proposalDoc(spec, messageId, nowIso) }));
+      const pending = cards.filter((c) => c.doc.status === 'pending').length;
+      const events: MatterEvent[] = [event('reply_read', nowIso, decision.outcome)];
+      if (proposals.length) events.push(event('commitment_proposed', nowIso, String(proposals.length)));
+      if (reply && reply.card.offers.length) events.push(event('times_offered', nowIso, String(reply.card.offers.length)));
+      for (const card of cards) if (card.doc.status === 'pending') events.push(event('approval_requested', nowIso, card.doc.kind));
+      // A3: the read's model call counts on the matter's usage (its cost)
+      const patch: Partial<MatterDoc> = { pendingApprovals: doc.pendingApprovals + pending, updatedAt: nowIso, usage: withModelCall(doc.usage, completion.usage) };
+      if (reply?.auto) {
+        const counts = countsFor(doc.dailyCounts, dayKey);
+        counts.autoReplies += 1;
+        patch.dailyCounts = counts;
+      }
+      if (decision.stop) {
+        Object.assign(patch, { status: 'done', stopReason: 'contact_asked', endedAt: nowIso, followUpClaim: null });
+        events.push(event('status_changed', nowIso, 'contact_asked'));
+      }
+      return { result: 'finished', ...done, patch, cards, proposals, events, ...(decision.stop ? { schedule: { nextActionAt: null } } : {}) };
+    });
+
+  let finished: 'finished' | 'gone';
+  try {
+    if (decision.replyBody) {
+      reply = await prepareReply({ uid, matterId, messageId, matter, message, contactEmail: contact.email, body: decision.replyBody, deps, dayKey });
     }
-    if (decision.stop) {
-      Object.assign(patch, { status: 'done', stopReason: 'contact_asked', endedAt: nowIso, followUpClaim: null });
-      events.push(event('status_changed', nowIso, 'contact_asked'));
+    // A3: the calendar. Free times go out like a reply draft (the same card, caps and send check);
+    // a time to book is booked after this read is finished and stored (bookSlot)
+    if (decision.scheduling) {
+      const plan = await planScheduling({ uid, matterId, messageId, matter, message, contact, intent: decision.scheduling, deps, dayKey });
+      if (plan.kind === 'offer') {
+        // the model's own reply is replaced by the times: its send, when claimed, is given back
+        await giveBack();
+        reply = plan.reply;
+      } else if (plan.kind === 'card') decision.cards.push(plan.card);
+      else if (plan.kind === 'book') toBook = { slot: plan.slot, own: plan.own };
     }
-    return { result: 'finished', ...done, patch, cards, proposals, events, ...(decision.stop ? { schedule: { nextActionAt: null } } : {}) };
-  });
+
+    // this reply is about the meeting time: what they proposed before is out of date (Dec 3: an
+    // old "They proposed a time" card stayed after they picked another one)
+    if (decision.scheduling) await deps.store.expireCards(uid, matterId, nowIso, olderTimeCard);
+    cardIds.push(...decision.cards.map(() => deps.store.newDocId()));
+    finished = await finishRead();
+  } catch (error) {
+    await giveBack();
+    throw error;
+  }
+  if (finished === 'gone') await giveBack();
+
+  if (finished === 'finished' && decision.stop) await closeCards(deps, uid, matterId, nowIso);
   logger.info('matters.reply_read', {
     uid,
     matterId,
@@ -450,12 +505,12 @@ async function readClaimed(ref: MessageRef, message: StoredMessage, deps: Matter
     // the same rule: the read is stored, so a failed booking is a card, never a second read
     let booked: BookResult;
     try {
-      booked = await bookSlot({ uid, matterId, slot: toBook, by: 'auto', contactEmail: contact.email, deps });
+      booked = await bookSlot({ uid, matterId, slot: toBook.slot, by: 'auto', own: toBook.own, contactEmail: contact.email, deps });
     } catch (error) {
       logger.error('matters.auto_booking_failed', { uid, matterId, errorName: error instanceof Error ? error.name : 'unknown' });
       booked = 'failed';
     }
-    if (booked !== 'booked' && booked !== 'already') await bookingCard(uid, matterId, messageId, toBook, booked, from, deps);
+    if (booked !== 'booked' && booked !== 'already') await bookingCard(uid, matterId, messageId, toBook.slot, booked, from, deps);
   }
   return decision.outcome;
 }
@@ -467,14 +522,110 @@ async function readClaimed(ref: MessageRef, message: StoredMessage, deps: Matter
 type SchedulePlan =
   | { kind: 'offer'; reply: { card: MatterApproval; cardId: string; auto: boolean } }
   | { kind: 'card'; card: CardSpec }
-  | { kind: 'book'; slot: Slot };
+  /** own: the plan's own time or one already offered, which the lead time does not hold back. */
+  | { kind: 'book'; slot: Slot; own: boolean }
+  /** Nothing to do: the reply agrees to the time already booked. */
+  | { kind: 'none' };
 
 /** Whether this matter may book (and offer) on its own right now. */
 function autoScheduling(matter: MatterDoc, deps: MatterDeps): boolean {
   return matter.scheduling === 'auto' && deps.autoSchedule === true;
 }
 
-/** What a reply that asks for times, or picks one, leads to (see the module comment). */
+const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6] as const;
+const uniqueSorted = (values: readonly string[]): string[] => [...new Set(values)].sort();
+
+/** The local day of an instant in the plan's zone. */
+const localDay = (iso: string, zone: string): string => toLocalDateTime(new Date(Date.parse(iso)), zone).date;
+
+/** One local day and clock time as a time of the meeting's length; null when that time does not exist. */
+function slotAt(date: string, time: string, zone: string, durationMinutes: number): Slot | null {
+  try {
+    const start = Date.parse(zonedDateTimeToUtcIso(date, time, zone));
+    return Number.isFinite(start) ? { start: new Date(start).toISOString(), end: new Date(start + durationMinutes * 60_000).toISOString() } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the model's own reading of the ONE proposed time is this time (its weekday, day number,
+ * hour and minute). null: the model did not say (an answer from before it was asked); false also
+ * when it says there is no single time.
+ */
+export function sameAsProposed(proposed: ProposedTime | null | undefined, slot: Slot, zone: string): boolean | null {
+  if (proposed === undefined) return null;
+  if (proposed === null) return false;
+  const local = toLocalDateTime(new Date(Date.parse(slot.start)), zone);
+  if (local.time !== `${String(proposed.hour).padStart(2, '0')}:${String(proposed.minute).padStart(2, '0')}`) return false;
+  if (proposed.day !== null && proposed.day !== Number(local.date.slice(8, 10))) return false;
+  if (proposed.weekday !== null && PROPOSED_WEEKDAYS.indexOf(proposed.weekday) !== weekdayOf(local.date)) return false;
+  return true;
+}
+
+/**
+ * The number of the offered time the reply picks. The model's number counts unless the words turn
+ * that one down or name another; without a number from the model, the words count when they name
+ * exactly one ("the second one works"). -1 in the words is "the last one".
+ */
+export function pickedNumber(choice: number | null, ordinals: { yes: readonly number[]; no: readonly number[] }, count: number): number | null {
+  const at = (n: number): number => (n === -1 ? count : n);
+  const yes = [...new Set(ordinals.yes.map(at))].filter((n) => n >= 1 && n <= count);
+  const no = ordinals.no.map(at);
+  if (choice !== null && Number.isInteger(choice) && choice >= 1 && choice <= count) {
+    if (no.includes(choice) && !yes.includes(choice)) return null;
+    if (yes.length > 0 && !yes.includes(choice)) return null;
+    return choice;
+  }
+  return yes.length === 1 && !no.includes(yes[0]!) ? yes[0]! : null;
+}
+
+/**
+ * What the words the model marked as turned down name: whole days, one time on one day, clock times
+ * on any day, a part of the day. Words that carry their own direction ("Tomorrow is not available
+ * for me. What about Monday?") give only what they turn down; bare words ("Friday at 9",
+ * "mornings") are turned down as a whole.
+ */
+function turnedDownIn(words: string | null, day: string, cities: readonly string[]): ReplyReading['declined'] {
+  if (!words) return { dates: [], times: [], slots: [], spans: [], part: null };
+  const reading = readReply(words, day, cities);
+  if (reading.turnsDown) return reading.declined;
+  // the same rules as a clause that turns something down (reading.ts): a day with its time is that
+  // time, a day with a part of it is that part ("Monday morning"), a day alone is the whole day
+  const bare = readWords(words, day, cities);
+  const oneTime = bare.dates.length > 0 && bare.times.length > 0;
+  const partOfDay = !oneTime && bare.dates.length > 0 && bare.part !== null && !bare.period;
+  return {
+    dates: oneTime || partOfDay ? [] : bare.dates,
+    times: oneTime ? [] : bare.times,
+    slots: oneTime ? bare.dates.flatMap((date) => bare.times.map((time) => ({ date, time }))) : [],
+    spans: partOfDay ? bare.dates.map((date) => ({ date, from: bare.part === 'afternoon' ? '12:00' : null, to: bare.part === 'morning' ? '12:00' : null })) : [],
+    part: partOfDay ? null : bare.part,
+  };
+}
+
+/**
+ * What a reply about the meeting time leads to (audit of December 3: one rule for when the
+ * assistant acts by itself).
+ *
+ * Two readers: the code reads the whole new text with its directions (reading.ts readReply: what is
+ * asked for, what is turned down, limits, doubts); the model marks the words that say what they
+ * want, the words they turn down, and its own reading of the ONE proposed time. Then:
+ * - a booked meeting: the booked time itself, with nothing turned down, needs nothing. Anything
+ *   else about the time is the owner's (a card, with the new time when they named one). The
+ *   assistant never offers or books a second time by itself;
+ * - it BOOKS by itself only: the number of an offered time; a plain yes to the one time on the
+ *   table; a day that holds exactly one offered time, accepted; or exactly one day and one clock
+ *   time asked for in a clause that turns nothing down, with no limit and no doubt, where the
+ *   model's reading agrees. Every time is still checked against the plan and the calendar;
+ * - one day and one clock time that are not certain (the model reads another time, "maybe", "if",
+ *   a shift like "30 minutes later") become a card WITH that time: one tap books it;
+ * - anything else that names when (days, a part of the day, limits, "later", only refusals) gets
+ *   free times inside it, never a day or a time they turned down, and never a time already on the
+ *   table unless they ask for its day;
+ * - words it cannot read are a card with the contact's own sentence. It never books the time on
+ *   the table because the reply said something it did not understand.
+ */
 async function planScheduling(input: {
   uid: string;
   matterId: string;
@@ -490,57 +641,246 @@ async function planScheduling(input: {
   const mandate = matter.mandate!;
   const meeting = mandate.meeting!;
   const zone = mandate.timeZone;
-  const quote = intent.kind === 'pick' ? intent.quote : null;
+  const quote = intent.quote ?? intent.words ?? intent.declinedWords;
   if (!deps.meetings) return { kind: 'card', card: { kind: 'time_proposal', reason: 'no_free_time', quote } };
   const now = deps.now();
+  const nowMs = now.getTime();
   const { fromMs, toMs } = searchBounds(now, mandate.endsAt);
-  const busy = await loadBusy(deps.meetings, input.uid, fromMs, toMs);
+  const endsAtMs = Date.parse(mandate.endsAt);
+  const busy = await loadBusy(deps.meetings, input.uid, nowMs, toMs);
   // A5: the owner's working hours and days (settings)
-  const allowed = allowedRanges(meeting, zone, fromMs, toMs, workingHoursOf(await prefsOf(input.uid, deps)));
+  const hours = workingHoursOf(await prefsOf(input.uid, deps));
+  const allowed = allowedRanges(meeting, zone, fromMs, toMs, hours);
+  // the same plan from now on: the lead time holds back only times the assistant picks itself
+  const allowedSoon = allowedRanges(meeting, zone, nowMs, toMs, hours);
+  // from the start of today, with and without the working days: a day off, or a day the plan leaves out
+  const dayStart = Date.parse(zonedDateTimeToUtcIso(toLocalDateTime(now, zone).date, '00:00', zone));
+  const workTimes = allowedRanges(meeting, zone, dayStart, toMs, hours);
+  const planTimes = allowedRanges(meeting, zone, dayStart, toMs, { ...hours, days: ALL_DAYS });
   const within = planDays(mandate, now);
-  // free times to offer, kept to when the contact would like to meet (readRange), if they said
-  const offer = async (said: TimeRange | null): Promise<SchedulePlan> => {
-    // only the days inside the plan: "el próximo viernes" (this Friday or the next) with the plan
-    // ending this Friday is ONE day, so it gets a choice of times that day, not one time (Dec 2)
-    const inside = said?.dates?.filter((date) => date >= within.from && date <= within.to) ?? null;
-    const range = said && inside && inside.length > 0 ? { ...said, dates: inside } : said;
-    const { slots, nearest } = offerSlots({ busy, allowed, durationMinutes: meeting.durationMinutes, zone, count: MATTER_LIMITS.maxOfferedSlots, range, fromMs, toMs });
-    if (slots.length === 0) return { kind: 'card', card: { kind: 'time_proposal', reason: 'no_free_time', quote: null } };
-    const body = offerTimesText({ contactName: input.contact.name, ownerName: matter.ownerName, slots, durationMinutes: meeting.durationMinutes, timeZone: zone, language: mandate.language, nearest });
-    const reply = await prepareReply({ ...input, contactEmail: input.contact.email, body, autoAllowed: autoScheduling(matter, deps), offers: slots });
-    return { kind: 'offer', reply };
+  const day = referenceDay(message, zone);
+  const cities = [zoneLabel(zone, 'en'), zoneLabel(zone, 'es')];
+  const open = matter.offeredSlots;
+  const planOwn = proposedSlots(meeting);
+
+  // ---- the two readings ----
+  const reply = readReply(message.text, day, cities);
+  // the model's marks are read with their own direction too: when it marks the whole reply as what
+  // they want ("Tomorrow is not available for me. What about next Monday?", "Any day except
+  // Wednesday"), what those words turn down is not a wish
+  const wanted = intent.words ? readReply(intent.words, day, cities).asked : readWords(null, day, cities);
+  const refused = turnedDownIn(intent.declinedWords, day, cities);
+  const modelRefuses = refused.dates.length > 0 || refused.times.length > 0 || refused.slots.length > 0 || refused.spans.length > 0 || refused.part !== null;
+  /** "next Friday" (this one or the next): the one reading inside the plan's days, when only one is. */
+  const inPlan = (dates: readonly string[], pairs: readonly string[][]): string[] => {
+    let out = [...dates];
+    for (const pair of pairs) {
+      const inside = pair.filter((date) => date >= within.from && date <= within.to);
+      if (inside.length === 1) out = out.filter((date) => !pair.includes(date) || date === inside[0]);
+    }
+    return out;
   };
-  let slot: Slot | null;
-  let cardQuote = quote;
-  if (intent.kind === 'offer') {
-    // client test of December 2: "Puede ser el próximo viernes a las 12 del día" is ONE day and ONE
-    // clock time, so it is a proposed time even when the read calls it a request for times: it is
-    // checked and booked (or becomes a card), never answered with a list of other times
-    const proposed = proposedTime([intent.words, intent.quote], { emailAt: message.at, zone, durationMinutes: meeting.durationMinutes, within });
-    if (!proposed) return offer(readRangeOf([intent.words, intent.quote], message.at, zone));
-    slot = proposed;
-    cardQuote = intent.quote ?? intent.words;
-  } else {
-    slot = resolvePick({ words: intent.words, choice: intent.choice, offered: matter.offeredSlots, emailAt: message.at, zone, durationMinutes: meeting.durationMinutes, within });
-    // the whole sentence, when the time words alone miss the day or the clock time
-    if (!slot && intent.choice === null) slot = proposedTime([intent.quote], { emailAt: message.at, zone, durationMinutes: meeting.durationMinutes, within });
+  const modelAsked = inPlan(wanted.dates, wanted.twoReadings);
+  // the two readers disagree on a day: the code reads it as turned down, the model marked that very
+  // day as wanted ("Monday is not bad"). Nothing is offered or booked on it by itself, and it is
+  // not treated as turned down either: the owner reads their words. A day the model only covers
+  // with a period ("next week" after "Not Monday") stays turned down.
+  const disputed = wanted.period ? [] : reply.declined.dates.filter((date) => modelAsked.includes(date));
+  // a day turned down with its clock time is that one time (the day itself may still do); a day alone is the whole day
+  const declinedSlots = [...reply.declined.slots, ...refused.slots].map((one) => slotAt(one.date, one.time, zone, meeting.durationMinutes)).filter((slot): slot is Slot => slot !== null);
+  const declinedDates = uniqueSorted([...reply.declined.dates.filter((date) => !disputed.includes(date)), ...refused.dates]);
+  const askedDates = uniqueSorted([...inPlan(reply.asked.dates, reply.asked.twoReadings), ...modelAsked]).filter((date) => !declinedDates.includes(date));
+  const askedTimes = [...new Set([...reply.asked.times, ...wanted.times])];
+  const notTimes = [...new Set([...reply.declined.times, ...refused.times])].filter((time) => !askedTimes.includes(time));
+  const declinedPart = reply.declined.part ?? refused.part;
+  let part = reply.asked.part ?? wanted.part;
+  if (part !== null && part === declinedPart) part = null;
+  if (part === null && declinedPart !== null) part = declinedPart === 'morning' ? 'afternoon' : 'morning';
+  const from = reply.asked.from ?? wanted.from;
+  const to = reply.asked.to ?? wanted.to;
+  const shift = reply.asked.shift ?? wanted.shift;
+  const otherZone = reply.asked.otherZone || wanted.otherZone;
+  const doubt = reply.timeInDoubt || otherZone || reply.asked.conflict || wanted.conflict;
+  const limited = from !== null || to !== null;
+  /** Exactly one day and one clock time asked for, with no limit. */
+  // a clock time with no day ("Can we do 7 pm instead?"): the day of the time on the table, when it
+  // is one day (the booked meeting, or the times offered). Never booked by itself: a card with it
+  const tableDays = [...new Set((matter.booking ? [matter.booking] : open).map((slot) => localDay(slot.start, zone)))];
+  const tableDay = askedDates.length === 0 && askedTimes.length === 1 && !limited && tableDays.length === 1 && !declinedDates.includes(tableDays[0]!) ? tableDays[0]! : null;
+  const single =
+    askedDates.length === 1 && askedTimes.length === 1 && !limited
+      ? slotAt(askedDates[0]!, askedTimes[0]!, zone, meeting.durationMinutes)
+      : tableDay !== null
+        ? slotAt(tableDay, askedTimes[0]!, zone, meeting.durationMinutes)
+        : null;
+  const dayInferred = single !== null && askedDates.length === 0;
+
+  // ---- a booked meeting: the assistant changes nothing by itself ----
+  if (matter.booking) {
+    const bookedStart = Date.parse(matter.booking.start);
+    const turnsDown = reply.turnsDown || modelRefuses;
+    if (single && Date.parse(single.start) === bookedStart && !turnsDown) return { kind: 'none' };
+    const other = single && Date.parse(single.start) !== bookedStart && Date.parse(single.start) > nowMs && !doubt ? single : null;
+    return { kind: 'card', card: { kind: 'time_proposal', reason: otherZone && single ? 'other_zone' : 'booked_change', quote, slot: other } };
   }
-  if (!slot) {
-    // a day without a clock time ("Tuesday works", "next week is fine"): free times that day
-    const texts = [intent.words, intent.quote];
-    const noClock = texts.every((text) => !text || readMeetingTimes(text).length === 0);
-    const range = intent.kind === 'pick' && intent.choice === null && !matter.booking && noClock ? readRangeOf(texts, message.at, zone) : null;
-    if (range) return offer(range);
-    return { kind: 'card', card: { kind: 'time_proposal', reason: 'unclear_time', quote } };
+
+  // never offered again: days turned down, and times already on the table that were not taken
+  // (a time on a day they ask for stays: "Monday works" after "Mon 9:00" was offered)
+  const wholeDay = (date: string): { start: number; end: number } => ({
+    start: Date.parse(zonedDateTimeToUtcIso(date, '00:00', zone)),
+    end: Date.parse(zonedDateTimeToUtcIso(addDaysToLocalDate(date, 1), '00:00', zone)),
+  });
+  // "later" and "earlier" count from the one time they turned down, else from the one time on the table
+  const reference = shift === null ? null : declinedSlots.length === 1 ? declinedSlots[0]! : open.length === 1 ? open[0]! : null;
+  const span = (slot: Slot): { start: number; end: number } => ({ start: Date.parse(slot.start), end: Date.parse(slot.end) });
+  // a part of one day they turned down ("I can't do Monday morning"): the rest of that day may still do
+  const declinedSpans = [...reply.declined.spans, ...refused.spans].map((one) => ({
+    start: Date.parse(zonedDateTimeToUtcIso(one.date, one.from ?? '00:00', zone)),
+    end: one.to !== null ? Date.parse(zonedDateTimeToUtcIso(one.date, one.to, zone)) : wholeDay(one.date).end,
+  }));
+  const blocked = [
+    ...declinedDates.map(wholeDay),
+    ...declinedSpans,
+    ...declinedSlots.map(span),
+    ...open.filter((slot) => !askedDates.includes(localDay(slot.start, zone))).map(span),
+    ...(reference ? [span(reference)] : []),
+  ];
+
+  /** Free times to offer, kept to when the contact would like to meet. */
+  const offer = async (asked: TimeRange | null, options: { passed?: boolean; exact?: Slot[] } = {}): Promise<SchedulePlan> => {
+    let range = asked;
+    let closed: { day: string | null } | null = null;
+    if (range?.dates?.length) {
+      const inside = range.dates.filter((date) => date >= within.from && date <= within.to);
+      const named = range.dates.length === 1 ? range.dates[0]! : inside.length === 1 ? inside[0]! : null;
+      // a day that has already passed in the owner's zone (the sender's "today" late at night): new times
+      if (inside.length === 0 && range.dates.every((date) => date < within.from)) return offer(null, { passed: true });
+      // a day after the end date, or one the plan leaves out: the owner decides, nothing is offered
+      if (inside.length === 0) return { kind: 'card', card: { kind: 'time_proposal', reason: range.dates.every((date) => date > within.to) ? 'after_end' : 'outside_windows', quote, day: named } };
+      range = { ...range, dates: inside };
+      if (!inside.some((date) => hasTimeOn(planTimes, date, zone))) return { kind: 'card', card: { kind: 'time_proposal', reason: 'outside_windows', quote, day: named } };
+      // a day off (the plan has no time on it only because it is not a working day): the nearest
+      // free times go out, and the email says the owner does not meet that day
+      if (!inside.some((date) => hasTimeOn(workTimes, date, zone))) closed = { day: named };
+    }
+    const search = { allowed, durationMinutes: meeting.durationMinutes, zone, count: MATTER_LIMITS.maxOfferedSlots, range, fromMs, toMs, notTimes };
+    const found = options.exact ? { slots: options.exact, nearest: false } : offerSlots({ ...search, busy: [...busy, ...blocked] });
+    if (found.slots.length === 0) {
+      // nothing to offer: the owner sees their words. The calendar is full, or the plan itself has
+      // no other time (one exact time that they did not take: "Could we do it a bit later?")
+      const planHasTime = offerSlots({ ...search, busy: blocked }).slots.length > 0;
+      const day = range?.dates?.length === 1 ? range.dates[0]! : null;
+      return { kind: 'card', card: { kind: 'time_proposal', reason: planHasTime ? 'no_free_time' : 'outside_windows', quote, day } };
+    }
+    const body = offerTimesText({
+      contactName: input.contact.name,
+      ownerName: matter.ownerName,
+      slots: found.slots,
+      durationMinutes: meeting.durationMinutes,
+      timeZone: zone,
+      language: mandate.language,
+      nearest: found.nearest,
+      closed: found.nearest ? closed : null,
+      passed: options.passed === true,
+    });
+    const prepared = await prepareReply({ ...input, contactEmail: input.contact.email, body, autoAllowed: autoScheduling(matter, deps), offers: found.slots });
+    return { kind: 'offer', reply: prepared };
+  };
+
+  /** One time, checked against the plan and the calendar: booked when it is certain, else a card with it. */
+  const check = (slot: Slot, certain: boolean): SchedulePlan | Promise<SchedulePlan> => {
+    const start = Date.parse(slot.start);
+    // the time has passed (a late yes): new free times, and the email says why
+    if (start <= nowMs) return offer(null, { passed: true });
+    const own = [...open, ...planOwn].some((known) => Date.parse(known.start) === start);
+    const fit = fitSlot(slot, { busy, allowed: own ? allowedSoon : allowed, fromMs: own ? nowMs : fromMs, endsAtMs });
+    if (fit !== 'ok') return { kind: 'card', card: { kind: 'time_proposal', reason: fit, quote, slot } };
+    if (!certain || !autoScheduling(matter, deps)) return { kind: 'card', card: { kind: 'time_proposal', reason: 'ask_before_booking', quote, slot } };
+    if (message.auth?.verdict !== 'trusted') return { kind: 'card', card: { kind: 'time_proposal', reason: 'unverified_sender', quote, slot } };
+    return { kind: 'book', slot, own };
+  };
+
+  // ---- 1. the number of an offered time ----
+  const number = pickedNumber(intent.choice, reply.ordinals, open.length);
+  if (number !== null && shift === null && !reply.condition) {
+    const slot = open[number - 1]!;
+    const local = toLocalDateTime(new Date(Date.parse(slot.start)), zone);
+    const contradicts = (askedDates.length > 0 && !askedDates.includes(local.date)) || (askedTimes.length > 0 && !askedTimes.includes(local.time));
+    // the words must show it: a number in them, its day or its time. A bare yes with a number from
+    // the model counts only when one time is on the table (and then it must be a plain yes)
+    const shown = reply.ordinals.yes.length > 0 || askedDates.includes(local.date) || askedTimes.includes(local.time);
+    if (!contradicts && shown) return check(slot, true);
   }
-  const start = Date.parse(slot.start);
-  const picked = matter.offeredSlots.find((s) => Date.parse(s.start) === start) ?? slot;
-  if (matter.booking) return { kind: 'card', card: { kind: 'time_proposal', reason: 'other', quote: cardQuote, slot: picked } };
-  const fit = fitSlot(picked, { busy, allowed, fromMs, endsAtMs: Date.parse(mandate.endsAt) });
-  if (fit !== 'ok') return { kind: 'card', card: { kind: 'time_proposal', reason: fit, quote: cardQuote, slot: picked } };
-  if (!autoScheduling(matter, deps)) return { kind: 'card', card: { kind: 'time_proposal', reason: 'ask_before_booking', quote: cardQuote, slot: picked } };
-  if (message.auth?.verdict !== 'trusted') return { kind: 'card', card: { kind: 'time_proposal', reason: 'unverified_sender', quote: cardQuote, slot: picked } };
-  return { kind: 'book', slot: picked };
+
+  // ---- 2. a plain yes to the one time on the table ----
+  if (open.length === 1 && (intent.plainYes === true || isPlainYes(message.text, day))) return check(open[0]!, true);
+
+  // ---- 3. a day that holds exactly one offered time, accepted ("Monday works for me") ----
+  if (askedDates.length === 1 && disputed.length === 0 && askedTimes.length === 0 && part === null && !limited && shift === null && reply.agrees && !reply.condition && !reply.tentative) {
+    const onDay = open.filter((slot) => localDay(slot.start, zone) === askedDates[0]);
+    if (onDay.length === 1) return check(onDay[0]!, true);
+  }
+  // ---- 3b. the clock time of exactly one offered time, accepted, with no day ("3 pm works for me") ----
+  if (askedTimes.length === 1 && askedDates.length === 0 && reply.declined.dates.length === 0 && part === null && !limited && shift === null && reply.agrees && !reply.condition && !reply.tentative && !doubt) {
+    const atTime = open.filter((slot) => toLocalDateTime(new Date(Date.parse(slot.start)), zone).time === askedTimes[0]);
+    const modelOther = intent.choice !== null && intent.choice >= 1 && intent.choice <= open.length && open[intent.choice - 1] !== atTime[0];
+    if (atTime.length === 1 && !modelOther && !declinedSlots.some((slot) => slot.start === atTime[0]!.start)) return check(atTime[0]!, true);
+  }
+
+  // ---- 4. one day and one clock time ----
+  // "30 minutes later" than the one time on the table is that time moved; the owner confirms it
+  // unless the model reads the same time
+  const by = shift !== null && shift.minutes !== null && reference !== null && !single && askedTimes.length === 0 && !limited ? (shift.direction === 'later' ? 1 : -1) * shift.minutes * 60_000 : null;
+  const moved = by !== null;
+  const proposal = single ?? (by !== null && reference !== null ? { start: new Date(Date.parse(reference.start) + by).toISOString(), end: new Date(Date.parse(reference.end) + by).toISOString() } : null);
+  if (proposal) {
+    if (otherZone) return { kind: 'card', card: { kind: 'time_proposal', reason: 'other_zone', quote } };
+    const start = Date.parse(proposal.start);
+    const picked = open.find((slot) => Date.parse(slot.start) === start) ?? proposal;
+    const local = toLocalDateTime(new Date(start), zone);
+    const agreed = sameAsProposed(intent.proposed, picked, zone);
+    // the words the model marked as wanted must not name another day or time, and it must not have marked this one as turned down
+    const marked = (wanted.dates.length === 0 || modelAsked.includes(local.date)) && (wanted.times.length === 0 || wanted.times.includes(local.time));
+    const turnedDown =
+      declinedDates.includes(local.date) || disputed.includes(local.date) || declinedSlots.some((slot) => Date.parse(slot.start) === start) || declinedSpans.some((one) => start >= one.start && start < one.end);
+    // the model says they picked ANOTHER offered time: the two readings disagree
+    const modelPicksOther = intent.choice !== null && intent.choice >= 1 && intent.choice <= open.length && Date.parse(open[intent.choice - 1]!.start) !== start;
+    const certain = !doubt && !turnedDown && !modelPicksOther && !dayInferred && marked && (moved ? agreed === true : agreed !== false);
+    return check(picked, certain);
+  }
+
+  // the readers disagree on a day and no single time settles it: the owner reads their words (with
+  // the one offered time of that day, when there is one, so one tap books it)
+  if (disputed.length > 0) {
+    const onDay = open.filter((slot) => disputed.includes(localDay(slot.start, zone)));
+    return disputed.length === 1 && onDay.length === 1 ? check(onDay[0]!, false) : { kind: 'card', card: { kind: 'time_proposal', reason: 'unclear_time', quote } };
+  }
+
+  // ---- 5. two or three times named outright ("Monday or Tuesday at 10"): those that are free ----
+  const combinations = askedDates.length * askedTimes.length;
+  if (askedTimes.length > 0 && combinations >= 2 && combinations <= MATTER_LIMITS.maxOfferedSlots && !limited && !otherZone) {
+    const named = askedDates
+      .flatMap((date) => askedTimes.map((time) => slotAt(date, time, zone, meeting.durationMinutes)))
+      .filter((slot): slot is Slot => slot !== null && fitSlot(slot, { busy, allowed, fromMs, endsAtMs }) === 'ok')
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+    if (named.length > 0) return offer(null, { exact: named });
+  }
+
+  // ---- 6. when they would like to meet: free times inside it ----
+  let range = rangeOf({ dates: askedDates, part, from, to });
+  // "a bit later" than that time: later that day
+  if (shift !== null && reference !== null && askedDates.length === 0 && !limited) {
+    const local = toLocalDateTime(new Date(Date.parse(shift.direction === 'later' ? reference.end : reference.start)), zone);
+    range = { dates: [local.date], part, ...(shift.direction === 'later' ? { from: local.time } : { to: local.time }) };
+  }
+  if (range) return offer(range);
+  // they ask for times, or turn down what is on the table without saying when: other free times
+  if (intent.kind === 'offer' || reply.turnsDown || reply.wantsOther || modelRefuses) return offer(null);
+
+  // ---- 7. words the code cannot read ----
+  // they seem to agree and one time is on the table: the owner books it with one tap, after reading their words
+  if (open.length === 1 && reply.agrees) return check(open[0]!, false);
+  return { kind: 'card', card: { kind: 'time_proposal', reason: 'unclear_time', quote } };
 }
 
 /** The plan's days in its zone, today to the end date (for "next Friday": the one reading inside them). */
@@ -549,20 +889,8 @@ function planDays(mandate: NonNullable<MatterDoc['mandate']>, now: Date): { from
   return { from: toLocalDateTime(now, zone).date, to: toLocalDateTime(new Date(Date.parse(mandate.endsAt)), zone).date };
 }
 
-/**
- * ONE day and ONE clock time in the contact's words (the time words, then the whole sentence), as
- * a slot of the meeting's length; null when no text says exactly one of each.
- */
-function proposedTime(texts: readonly (string | null)[], at: { emailAt: string; zone: string; durationMinutes: number; within: { from: string; to: string } }): Slot | null {
-  for (const words of texts) {
-    if (!words || readMeetingTimes(words).length !== 1) continue;
-    const slot = resolvePick({ words, choice: null, offered: [], ...at });
-    if (slot) return slot;
-  }
-  return null;
-}
-
-export type BookResult = 'booked' | 'already' | 'not_active' | 'no_calendar' | 'failed' | Exclude<SlotFit, 'ok'>;
+/** already: this very time is booked; other_booked: a meeting is booked at another time (it is moved, never booked twice). */
+export type BookResult = 'booked' | 'already' | 'other_booked' | 'not_active' | 'no_calendar' | 'failed' | Exclude<SlotFit, 'ok'>;
 
 /** The card when an automatic booking could not happen: the owner sees the time and decides. */
 async function bookingCard(uid: string, matterId: string, messageId: string, slot: Slot, result: BookResult, from: string, deps: MatterDeps): Promise<void> {
@@ -597,30 +925,49 @@ const DAY_MS = 86_400_000;
 /**
  * Books one time for the matter (A3): re-reads the matter and the calendar right before booking,
  * then, in ONE transaction, creates the meeting (create(): never a second one), links the matter's
- * accepted tasks to it, sets matter.booking, and adds the confirmation email (claimed, so sent once)
- * and a goal_reached card. 'auto' keeps the mandate's windows and bounds; 'owner' (the owner
- * approved a time_proposal card) only needs the time to be free and in the future.
+ * accepted tasks to it, sets matter.booking, and adds the confirmation email (claimed, so sent
+ * once). 'auto' keeps the mandate's windows and bounds; 'owner' (the owner approved a
+ * time_proposal card) only needs the time to be free and in the future.
  * pushPending: the app pushes the meeting to Google Calendar and Outlook (ARCHITECTURE section 32).
+ *
+ * Audit of December 3:
+ * - `own`: the plan's own time or one the assistant offered. The lead time (4 hours) holds back
+ *   only times the assistant picks itself, so "today at 6 pm" confirmed at 3:30 is booked;
+ * - no "The goal looks reached" card any more: a booked request showed as finished in the lists
+ *   and as "needs you" on its page, on the web and in every daily summary. The owner closes a
+ *   request with "Mark as done" (matterSetStatus finish); the model still makes that card when a
+ *   reply says the goal is reached;
+ * - the times the contact proposed before are closed (`exceptCardId`: the card being approved
+ *   right now, which decideCard closes itself).
  */
-export async function bookSlot(input: { uid: string; matterId: string; slot: Slot; by: 'auto' | 'owner'; contactEmail: string | null; deps: MatterDeps }): Promise<BookResult> {
+export async function bookSlot(input: {
+  uid: string;
+  matterId: string;
+  slot: Slot;
+  by: 'auto' | 'owner';
+  contactEmail: string | null;
+  deps: MatterDeps;
+  own?: boolean;
+  exceptCardId?: string;
+}): Promise<BookResult> {
   const { uid, matterId, slot, by, deps } = input;
   const now = deps.now();
   const nowIso = now.toISOString();
   const matter = await deps.store.getMatter(uid, matterId);
   const mandate = matter?.mandate;
-  if (!matter || matter.status !== 'active' || !mandate?.meeting) return 'not_active';
-  if (matter.booking) return 'already';
-  if (!deps.meetings) return 'no_calendar';
-  const zone = mandate.timeZone;
   const start = Date.parse(slot.start);
   const end = Date.parse(slot.end);
+  if (!matter || matter.status !== 'active' || !mandate?.meeting) return 'not_active';
+  if (matter.booking) return Date.parse(matter.booking.start) === start ? 'already' : 'other_booked';
+  if (!deps.meetings) return 'no_calendar';
+  const zone = mandate.timeZone;
   // the calendar again, right before booking (it may have changed since the reply was read)
   const busy = await loadBusy(deps.meetings, uid, start - DAY_MS, end + DAY_MS);
   const hours = workingHoursOf(await prefsOf(uid, deps));
   const fit =
     by === 'auto'
       ? (() => {
-          const { fromMs } = searchBounds(now, mandate.endsAt);
+          const fromMs = input.own === true ? now.getTime() : searchBounds(now, mandate.endsAt).fromMs;
           const endsAtMs = Date.parse(mandate.endsAt);
           return fitSlot(slot, { busy, allowed: allowedRanges(mandate.meeting!, zone, fromMs, endsAtMs, hours), fromMs, endsAtMs });
         })()
@@ -717,30 +1064,32 @@ export async function bookSlot(input: { uid: string; matterId: string; slot: Slo
     },
     nowIso,
   );
-  const goalId = deps.store.newDocId();
-  const goal = cardDoc({ kind: 'goal_reached', reason: null, quote: null, from: null }, nowIso);
   const accepted = await deps.store.listProposals(uid, matterId, 'accepted');
   const taskIds = accepted.map((p) => p.doc.taskId).filter((id): id is string => typeof id === 'string');
 
-  const outcome = await deps.store.bookMeeting<'booked' | 'already' | 'not_active'>(uid, matterId, { meetingId, meeting, taskIds }, (doc, exists, existingTasks) => {
+  const outcome = await deps.store.bookMeeting<'booked' | 'already' | 'other_booked' | 'not_active'>(uid, matterId, { meetingId, meeting, taskIds }, (doc, exists, existingTasks) => {
     if (!doc || doc.status !== 'active') return { result: 'not_active' };
-    if (doc.booking || exists) return { result: 'already' };
+    if (doc.booking) return { result: Date.parse(doc.booking.start) === start ? 'already' : 'other_booked' };
+    if (exists) return { result: 'already' };
     const booking = { meetingId, start: new Date(start).toISOString(), end: new Date(end).toISOString(), bookedAt: nowIso, by };
     const next: MatterDoc = { ...doc, booking };
     return {
       result: 'booked',
       createMeeting: true,
       linkTasks: [...existingTasks],
-      patch: { booking, offeredSlots: [], pendingApprovals: doc.pendingApprovals + 1 + (claim ? 0 : 1), updatedAt: nowIso },
+      patch: { booking, offeredSlots: [], pendingApprovals: doc.pendingApprovals + (claim ? 0 : 1), updatedAt: nowIso },
       events: [event('meeting_booked', nowIso, `${formatInstant(booking.start, zone, matter.language)} (${zone})`)],
-      cards: [
-        { id: confirmId, doc: confirmation },
-        { id: goalId, doc: goal },
-      ],
+      cards: [{ id: confirmId, doc: confirmation }],
       schedule: { nextActionAt: nextActionAt(next) },
     };
   });
-  if (outcome !== 'booked') return outcome;
+  if (outcome !== 'booked') {
+    // the confirmation was claimed for a booking that did not happen: its send is given back
+    if (claim) await releaseSend(deps, uid, now);
+    return outcome;
+  }
+  // the meeting is booked: the times they proposed before are settled
+  await deps.store.expireCards(uid, matterId, nowIso, (card, id) => id !== input.exceptCardId && olderTimeCard(card));
   logger.info('matters.meeting_booked', { uid, matterId, by, confirmation: claim });
   if (claim) {
     try {
@@ -893,7 +1242,7 @@ function offered(card: MatterApproval): Partial<MatterDoc> {
 /**
  * Sends a claimed reply_draft card (sendState 'sending') and records the result: 'sent' (the
  * follow-up clock restarts), 'unknown' (it may have gone out: never resent), 'failed' (a clear
- * refusal: the owner may approve again).
+ * refusal: the card is pending again, with sendOutcome 'failed', so the owner can send it again).
  */
 export async function sendCard(uid: string, matterId: string, cardId: string, card: MatterApproval, matter: MatterDoc, deps: MatterDeps): Promise<MatterSendOutcome> {
   const email = cardEmail(uid, matterId, card, matter, deps);
@@ -916,11 +1265,25 @@ export async function sendCard(uid: string, matterId: string, cardId: string, ca
       if (error.code === INACTIVE_RECIPIENT_CODE && email.to.length === 1) await recordUndeliverable(deps, uid, matterId, email.to, 'inactive');
       return 'unknown';
     }
-    await deps.store.updateCard(uid, matterId, cardId, () => ({
-      result: null,
-      card: { sendState: 'failed', sendOutcome: 'failed', sendClaimedAt: null, updatedAt: at },
-      events: [event('email_failed', at, error.kind)],
-    }));
+    // a clear refusal: nothing went out. Audit of December 3: the card comes back to the owner
+    // (before, it stayed "approved" and out of sight, so "Try again" had nothing to try, and an
+    // automatic reply or a booking confirmation was lost without a word), and its send is given back
+    await deps.store.updateCard(uid, matterId, cardId, (doc, current) => {
+      const back = doc !== null && current !== null && (doc.status === 'active' || doc.status === 'paused');
+      return {
+        result: null,
+        card: {
+          sendState: 'failed',
+          sendOutcome: 'failed',
+          sendClaimedAt: null,
+          updatedAt: at,
+          ...(back ? { status: 'pending' as const, auto: false, decidedAt: null, ...(current.reason === null ? { reason: 'send_failed' as const } : {}) } : {}),
+        },
+        ...(back && current.status !== 'pending' ? { patch: { pendingApprovals: doc.pendingApprovals + 1, updatedAt: at } } : {}),
+        events: [event('email_failed', at, error.kind), ...(back && card.auto ? [event('approval_requested', at, 'reply_draft')] : [])],
+      };
+    });
+    await releaseSend(deps, uid, deps.now());
     return 'failed';
   }
   const at = deps.now().toISOString();
@@ -995,10 +1358,23 @@ async function decideCard(
     const peek = await deps.store.getCard(caller.uid, matterId, id);
     if (peek && peek.kind === 'time_proposal' && peek.status === 'pending' && peek.slot && BOOKABLE_ON_APPROVE.has(peek.reason)) {
       const contactEmail = peek.from?.match(/<([^>]+)>$/)?.[1] ?? peek.from;
-      const booked = await bookSlot({ uid: caller.uid, matterId, slot: peek.slot, by: 'owner', contactEmail, deps });
-      if (booked === 'slot_busy') throw matterError('not_allowed', 'This time is no longer free in your calendar.');
-      if (booked === 'not_active') throw matterError('not_allowed', 'This matter is not active.');
-      if (booked !== 'booked' && booked !== 'already') throw matterError('not_allowed', 'This time cannot be booked.');
+      const booked = await bookSlot({ uid: caller.uid, matterId, slot: peek.slot, by: 'owner', contactEmail, deps, exceptCardId: id });
+      if (booked === 'slot_busy') throw matterError('not_allowed', 'This time is no longer free in your calendar.', 'slot_busy');
+      if (booked === 'not_active') throw matterError('not_allowed', 'This matter is not active.', 'not_active');
+      // audit of December 3: with a meeting booked at another time, "approved" booked nothing
+      if (booked === 'other_booked') throw matterError('not_allowed', 'A meeting is already booked at another time. Move it instead.', 'already_booked');
+      if (booked !== 'booked' && booked !== 'already') throw matterError('not_allowed', 'This time cannot be booked.', Date.parse(peek.slot.start) <= now.getTime() ? 'slot_passed' : undefined);
+    }
+    // audit of December 3: a new time the contact asked for while a meeting is booked. The owner
+    // approves: the meeting moves there and the contact gets the new time (write.ts moveBooking)
+    if (peek && peek.kind === 'time_proposal' && peek.status === 'pending' && peek.slot && peek.reason === 'booked_change') {
+      const moved = await moveBooking({ uid: caller.uid, matterId, startMs: Date.parse(peek.slot.start), deps, confirm: true });
+      if (moved.kind === 'past') throw matterError('not_allowed', 'This time has already passed.', 'slot_passed');
+      if (moved.kind === 'busy') throw matterError('not_allowed', 'This time is no longer free in your calendar.', 'slot_busy');
+      if (moved.kind === 'gone') throw matterError('not_allowed', 'This matter is not active.', 'not_active');
+      if (moved.kind === 'no_meeting') throw matterError('not_allowed', 'The meeting is no longer in your calendar.', 'meeting_missing');
+      // no meeting is booked any more: nothing to move ("approved" would say it moved)
+      if (moved.kind === 'not_booked') throw matterError('not_allowed', 'No meeting is booked for this matter any more.', 'meeting_missing');
     }
   }
   const outcome = await deps.store.updateCard<CardOutcome>(caller.uid, matterId, id, (matter, card): CardUpdate<CardOutcome> => {
@@ -1048,14 +1424,24 @@ async function decideCard(
   if (outcome.kind === 'invalid') throw matterError('invalid_request', outcome.message);
   if (outcome.kind === 'refused') {
     logger.warn('matters.send_refused', { uid: caller.uid, matterId, reason: outcome.reason });
-    throw matterError('not_allowed');
+    const why = outcome.reason === 'not_active' || outcome.reason === 'ended' ? 'not_active' : outcome.reason === 'first_email_not_sent' ? 'first_email_not_sent' : undefined;
+    throw matterError('not_allowed', undefined, why);
   }
-  if (outcome.kind === 'done') return { matterId, id, status: outcome.status, outcome: outcome.outcome, taskId: null, matterStatus: outcome.matterStatus };
+  if (outcome.kind === 'done') {
+    // the owner marked the goal as reached: the matter is done, and so are its other cards
+    if (approve && outcome.matterStatus === 'done') await closeCards(deps, caller.uid, matterId, nowIso);
+    return { matterId, id, status: outcome.status, outcome: outcome.outcome, taskId: null, matterStatus: outcome.matterStatus };
+  }
   // the per-user caps (the day's, and A4 the month's emails): a send over one is released (the
   // owner may approve again once it renews)
   const claimed = await claimSend(deps, caller.uid, now);
   if (claimed !== 'ok') {
-    await deps.store.updateCard(caller.uid, matterId, id, () => ({ result: null, card: { sendState: 'failed', sendOutcome: 'failed', sendClaimedAt: null, updatedAt: nowIso } }));
+    // the card waits again (pending), so it can be sent when the limit renews; before, it left the page
+    await deps.store.updateCard(caller.uid, matterId, id, (doc, current) => ({
+      result: null,
+      card: { status: 'pending', sendState: 'none', sendOutcome: null, sendClaimedAt: null, decidedAt: null, updatedAt: nowIso },
+      ...(doc && current && current.status !== 'pending' ? { patch: { pendingApprovals: doc.pendingApprovals + 1, updatedAt: nowIso } } : {}),
+    }));
     throw limitError(claimed === 'daily' ? 'sends' : 'emails');
   }
   const sent = await sendCard(caller.uid, matterId, id, outcome.card, outcome.matter, deps);
@@ -1191,6 +1577,8 @@ export function handleMatterView(callerIn: MatterCaller | null, data: unknown, d
             auto: card.auto,
             createdAt: card.createdAt,
             slot: card.slot,
+            // audit of December 3: stored since that day, but never sent to the apps
+            day: card.day,
           })),
         ),
         proposals: newestFirst(
@@ -1304,6 +1692,9 @@ async function processSchedule(uid: string, matterId: string, deps: MatterDeps):
     const due = followUpDueAt(current);
     if (due === null) return later(end);
     if (nowMs < due) return later(due);
+    // audit of December 3: an account taken off the tester list sends nothing; looked at again in
+    // an hour (the end date above still closes the matter)
+    if (!deps.allowed(uid)) return later(nowMs + RETRY_LATER_MS);
     const zone = current.mandate!.timeZone;
     // A5: the owner's working hours and quiet days
     if (!inWorkingHours(now, zone, hours)) return later(nextWorkingSlot(now, zone, hours).getTime());
@@ -1320,6 +1711,7 @@ async function processSchedule(uid: string, matterId: string, deps: MatterDeps):
     };
   });
   if (plan.kind === 'ended') {
+    await closeCards(deps, uid, matterId, nowIso);
     logger.info('matters.ended', { uid, matterId });
     return 'ended';
   }
@@ -1357,7 +1749,9 @@ async function sendFollowUp(uid: string, matterId: string, plan: Extract<TickPla
     to: plan.to,
     cc: plan.cc,
     subject: replySubject(lastOurs?.subject ?? doc.firstEmail?.subject ?? doc.title),
-    body: followUpText(doc.title, mandate.language),
+    // the first email's subject (the owner read and sent it), never the matter's title, which the
+    // model writes in the owner's language and nobody confirmed as email text (audit of December 3)
+    body: followUpText(doc.firstEmail?.subject ?? null, mandate.language),
     ...(lastOurs ? { quoted: quoteBelow(lastOurs.text) } : {}),
     inReplyTo: lastOurs?.rfcMessageId ?? null,
     references: lastOurs ? [...lastOurs.references, lastOurs.rfcMessageId].slice(-20) : [],
@@ -1385,7 +1779,35 @@ async function sendFollowUp(uid: string, matterId: string, plan: Extract<TickPla
       if (error.code === INACTIVE_RECIPIENT_CODE && email.to.length === 1) await recordUndeliverable(deps, uid, matterId, email.to, 'inactive');
       return;
     }
-    await release(now.getTime() + RETRY_LATER_MS, [event('email_failed', nowIso, error.kind)]);
+    // a clear refusal: nothing went out, so its send is given back (audit of December 3: before, a
+    // follow-up that failed every hour used up the month's emails, and the owner never knew)
+    await releaseSend(deps, uid, now);
+    const failure = error.kind;
+    if (failure === 'rate_limited') {
+      await release(now.getTime() + RETRY_LATER_MS, [event('email_failed', nowIso, failure)]);
+      return;
+    }
+    // it will not go out by trying again (the mailbox is disconnected, the address is refused):
+    // the follow-up waits as ONE card the owner can send, and no further one is tried by itself
+    const draft = { to: email.to, cc: email.cc, subject: email.subject.slice(0, MATTER_LIMITS.subjectChars), text: email.text.slice(0, MATTER_LIMITS.bodyChars) };
+    const links = { inReplyTo: email.inReplyTo, references: email.references.slice(-MATTER_LIMITS.maxReferences) };
+    const sourceId = lastOurs?.id ?? null;
+    const waiting = (await deps.store.listCards(uid, matterId, 'pending')).some((c) => c.doc.kind === 'reply_draft' && c.doc.reason === 'send_failed' && c.doc.sourceMessageId === sourceId);
+    const cardId = deps.store.newDocId();
+    await deps.store.updateMatter(uid, matterId, (current) => {
+      if (!current) return { result: null };
+      const add = current.status === 'active' && !waiting;
+      return {
+        result: null,
+        patch: { followUpClaim: null, updatedAt: nowIso, ...(add ? { pendingApprovals: current.pendingApprovals + 1 } : {}) },
+        events: [event('email_failed', nowIso, failure), ...(add ? [event('approval_requested', nowIso, 'reply_draft')] : [])],
+        // drafted from our own last email (sourceMessageId), so a newer email of the contact puts it out of date
+        ...(add
+          ? { cards: [{ id: cardId, doc: cardDoc({ kind: 'reply_draft', reason: 'send_failed', quote: null, draft, draftHash: draftEmailHash(draft, links), threading: links, sendOutcome: 'failed', sendState: 'failed', sourceMessageId: sourceId }, nowIso) }] }
+          : {}),
+        schedule: { nextActionAt: iso(Date.parse(mandate.endsAt)) },
+      };
+    });
   }
 }
 
@@ -1436,6 +1858,7 @@ export async function handleDeliveryEvent(payload: unknown, deps: Pick<MatterDep
         schedule: { nextActionAt: null },
       };
     });
+    if (stopped === 'stopped') await closeCards(deps, uid, matterId, nowIso);
     logger.warn('matters.spam_complaint', { uid, matterId, outcome: stopped });
     return stopped;
   }

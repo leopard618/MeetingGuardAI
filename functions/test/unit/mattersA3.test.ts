@@ -13,6 +13,7 @@ import { isPlainYes, withoutSchedulingWords, type ProposalSpec } from '../../src
 import { proposedSlots, readMeetingTimes, readRange, readRangeOf, resolvePick } from '../../src/matters/scheduling';
 import { checkSend } from '../../src/matters/sendCheck';
 import { localDates, offerTimesText, zoneLabel } from '../../src/matters/text';
+import { asksOtherTimes, withProposedTime } from '../../src/matters/draft';
 import { CALLER, DOMAIN, FakeCalendar, NOW, REQUEST, inboundPayload, makeDeps, proposal } from './mattersFakes';
 
 jest.mock('firebase-functions/logger', () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -195,7 +196,7 @@ describe('client feedback (Dec 1): a yes to the time the plan proposed books it'
   const SIX = { start: '2026-11-12T17:00:00.000Z', end: '2026-11-12T17:30:00.000Z' };
   const atSix = (end = '2026-11-12T18:30') => ({ meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-11-12T18:00', end }] } });
 
-  it('proposedSlots: exact times only, and only when every window is one', () => {
+  it('proposedSlots: the exact times only (a wider window next to one does not hide it)', () => {
     const w = (start: string, end: string) => ({ start, end });
     expect(proposedSlots(null)).toEqual([]);
     expect(proposedSlots({ durationMinutes: 30, windows: [] })).toEqual([]);
@@ -206,7 +207,8 @@ describe('client feedback (Dec 1): a yes to the time the plan proposed books it'
     expect(proposedSlots({ durationMinutes: 30, windows: [w(SLOT_FRI.start, SLOT_FRI.end), w(SIX.start, SIX.end)] })).toEqual([SIX, SLOT_FRI]);
     // a window with room for a choice, or too short for the meeting: nothing is proposed
     expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, '2026-11-12T18:00:00.000Z')] })).toEqual([]);
-    expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, SIX.end), w(SLOT_FRI.start, '2026-11-13T12:00:00.000Z')] })).toEqual([]);
+    // Dec 3: "today at 6 pm, or Friday morning": the exact time is still proposed
+    expect(proposedSlots({ durationMinutes: 30, windows: [w(SIX.start, SIX.end), w(SLOT_FRI.start, '2026-11-13T12:00:00.000Z')] })).toEqual([SIX]);
     expect(proposedSlots({ durationMinutes: 60, windows: [w(SIX.start, SIX.end)] })).toEqual([]);
   });
 
@@ -232,7 +234,9 @@ describe('client feedback (Dec 1): a yes to the time the plan proposed books it'
     expect(doc.booking).toMatchObject({ start: SIX.start, end: SIX.end, by: 'auto' });
     expect(meetings(ctx)).toHaveLength(1);
     expect(ctx.sender.sent[1]!.text).toContain('The meeting is confirmed');
-    expect(pending(ctx).map((c) => c.kind)).toEqual(['goal_reached']);
+    // audit of December 3: a booking leaves nothing waiting (no "goal looks reached" card)
+    expect(pending(ctx)).toEqual([]);
+    expect((await matter(ctx))!.pendingApprovals).toBe(0);
     expect(ctx.store.eventTypes('u1', ctx.matterId)).toEqual(expect.arrayContaining(['reply_read', 'meeting_booked']));
   });
 
@@ -355,8 +359,9 @@ describe('booking', () => {
     const confirmation = ctx.sender.sent[2]!;
     expect(confirmation.to).toEqual(['carlos@example.com']);
     expect(confirmation.text).toContain('The meeting is confirmed: Fri, Nov 13, 9:00 AM to 9:30 AM (Madrid time).');
-    expect(confirmation.inReplyTo).toBe('<CAF=abc123@mail.gmail.com>');
-    expect(pending(ctx).map((c) => c.kind)).toEqual(['goal_reached']);
+    // threaded on the contact's own email (each test email has its own Message-ID)
+    expect(confirmation.inReplyTo).toMatch(/^<CAF=a3-\d+@mail\.gmail\.com>$/);
+    expect(pending(ctx)).toEqual([]);
     // no follow-up after the booking: the next look is the end date
     expect(ctx.store.schedules.get(ctx.matterId)!.nextActionAt).toBe(new Date(Date.parse(doc.mandate!.endsAt)).toISOString());
     ctx.clock.now = new Date(NOW.getTime() + 5 * 24 * HOUR);
@@ -372,10 +377,11 @@ describe('booking', () => {
     await picked(ctx, 'Actually the first one is better.', 1);
     expect(ctx.store.meetings.size).toBe(1);
     expect(ctx.sender.sent).toHaveLength(3);
-    // the booking cleared the offered times, so "the first one" names nothing: a card for the owner
-    expect(pending(ctx)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'time_proposal', reason: 'unclear_time' })]));
+    // a meeting is booked: a word about another time is the owner's, with the new time when they name it
+    expect(pending(ctx)).toEqual([expect.objectContaining({ kind: 'time_proposal', reason: 'booked_change', slot: null })]);
     await picked(ctx, 'Or Monday at 9:00 AM?', null);
-    expect(pending(ctx)).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'time_proposal', reason: 'other', slot: SLOT_MON })]));
+    // the older card is out of date: one card, with the time they ask for now
+    expect(pending(ctx)).toEqual([expect.objectContaining({ kind: 'time_proposal', reason: 'booked_change', slot: SLOT_MON })]);
     expect(ctx.store.meetings.size).toBe(1);
     expect(ctx.sender.sent).toHaveLength(3);
   });
@@ -385,14 +391,12 @@ describe('booking', () => {
     await offered(ctx);
     ctx.calendar.add('2026-11-13T08:00:00.000Z', 30);
     await picked(ctx);
+    expect(pending(ctx).map((c) => [c.kind, c.reason, c.slot])).toEqual([['time_proposal', 'slot_busy', SLOT_FRI]]);
+    // each new word about the time puts the card before it out of date (Dec 3): one card at a time
     await picked(ctx, 'Monday at 3:00 AM', null);
+    expect(pending(ctx).map((c) => [c.kind, c.reason])).toEqual([['time_proposal', 'outside_windows']]);
     await picked(ctx, 'Dec 3 at 10:00', null);
-    expect(pending(ctx).map((c) => [c.kind, c.reason])).toEqual([
-      ['time_proposal', 'slot_busy'],
-      ['time_proposal', 'outside_windows'],
-      ['time_proposal', 'after_end'],
-    ]);
-    expect(pending(ctx)[0]!.slot).toEqual(SLOT_FRI);
+    expect(pending(ctx).map((c) => [c.kind, c.reason])).toEqual([['time_proposal', 'after_end']]);
     expect(ctx.store.meetings.size).toBe(0);
   });
 
@@ -400,8 +404,11 @@ describe('booking', () => {
     const ctx = await activeMatter({ autoSchedule: true });
     await offered(ctx);
     await picked(ctx, 'Book it every day at 10:00 please.', null);
+    expect(pending(ctx).map((c) => c.reason)).toEqual(['unclear_time']);
+    // the model says "the first offered time", the words say Friday at 4 pm: the two readings
+    // disagree, so nothing is booked and the owner gets the time the words name, to book with one tap
     await picked(ctx, 'None of these, how about Friday at 4 pm?', 1);
-    expect(pending(ctx).map((c) => c.reason)).toEqual(['unclear_time', 'unclear_time']);
+    expect(pending(ctx).map((c) => [c.reason, c.slot?.start])).toEqual([['ask_before_booking', '2026-11-13T15:00:00.000Z']]);
     expect(ctx.store.meetings.size).toBe(0);
   });
 
@@ -558,7 +565,7 @@ describe('when the contact says when (device test fixes)', () => {
     expect(ctx.store.eventTypes('u1', ctx.matterId)).not.toContain('commitment_proposed');
   });
 
-  it('afternoons this week; a day with no free time gets the nearest times, and says so', async () => {
+  it('afternoons this week; a day off gets the nearest free times, and the email says that day is off', async () => {
     const ctx = await activeMatter({ autoSchedule: true });
     ctx.clock.now = new Date(NOW.getTime() + HOUR);
     await read(ctx, await reply(ctx, 'Any afternoon this week?'), assess({ quote: 'Any afternoon this week?', time_words: 'Any afternoon this week' }));
@@ -567,8 +574,12 @@ describe('when the contact says when (device test fixes)', () => {
     const other = await activeMatter({ autoSchedule: true });
     other.clock.now = new Date(NOW.getTime() + HOUR);
     await read(other, await reply(other, 'Can we do Saturday?'), assess({ quote: 'Can we do Saturday?', time_words: 'Saturday' }));
+    // Dec 3 (user test): Saturday is not busy, it is a day off: the nearest free times go out by
+    // themselves, and the email says so ("no free time then" would not be true)
     expect((await matter(other))!.offeredSlots).toEqual([SLOT_THU, SLOT_FRI, SLOT_MON]);
-    expect(other.sender.sent[1]!.text).toContain('no free time then, so these are the nearest free times for a 30 minute meeting (Madrid time):');
+    expect(other.sender.sent[1]!.text).toContain('does not have meetings on Sat, Nov 14, so these are the nearest free times for a 30 minute meeting (Madrid time):');
+    expect(other.sender.sent[1]!.text).not.toContain('no free time');
+    expect(pending(other)).toEqual([]);
   });
 
   it('a named day without a clock time gets a choice of times that day', async () => {
@@ -612,14 +623,25 @@ describe('when the contact says when (device test fixes)', () => {
   });
 
   it('says in Spanish too that the times are the nearest ones', () => {
-    const text = offerTimesText({ contactName: 'Lucía Pérez', ownerName: 'Ana', slots: [SLOT_FRI], durationMinutes: 30, timeZone: ZONE, language: 'es', nearest: true });
+    const text = offerTimesText({ contactName: 'Lucía Pérez', ownerName: 'Ana', slots: [SLOT_FRI, SLOT_MON], durationMinutes: 30, timeZone: ZONE, language: 'es', nearest: true });
     expect(text).toContain('Ana no tiene horas libres en ese momento, así que estas son las más cercanas para una reunión de 30 minutos (hora de Madrid):');
-    expect(offerTimesText({ contactName: 'Lucía', ownerName: '', slots: [SLOT_FRI], durationMinutes: 30, timeZone: ZONE, language: 'en', nearest: true })).toContain(
+    expect(offerTimesText({ contactName: 'Lucía', ownerName: '', slots: [SLOT_FRI, SLOT_MON], durationMinutes: 30, timeZone: ZONE, language: 'en', nearest: true })).toContain(
       'Thank you. There is no free time then, so these are the nearest free times for a 30 minute meeting (Madrid time):',
     );
   });
 
-  it('a range past the end date gets the nearest free times before it', () => {
+  it('one time is "this time", without a number (Dec 3)', () => {
+    const en = offerTimesText({ contactName: 'Sven', ownerName: 'Test', slots: [SLOT_FRI], durationMinutes: 30, timeZone: ZONE, language: 'en', nearest: true });
+    expect(en).toContain('Test has no free time then, so this is the nearest free time for a 30 minute meeting (Madrid time):');
+    expect(en).toContain('Does it suit you? If not, tell me a time that does.');
+    expect(en).not.toContain('1. ');
+    expect(en).not.toContain('Which one');
+    const es = offerTimesText({ contactName: 'Lucía', ownerName: 'Ana', slots: [SLOT_FRI], durationMinutes: 30, timeZone: ZONE, language: 'es' });
+    expect(es).toContain('Gracias. Esta hora le viene bien a Ana para una reunión de 30 minutos (hora de Madrid):');
+    expect(es).toContain('¿Le va bien? Si no, dígame una hora que sí.');
+  });
+
+  it('offerSlots: a range with no free time gets the nearest free times (whether the day is in the plan is for the caller)', () => {
     const fromMs = Date.parse('2026-11-12T14:00:00.000Z');
     const toMs = Date.parse('2026-11-13T17:00:00.000Z');
     const allowed = allowedRanges(meeting30, ZONE, fromMs, toMs);
@@ -1019,5 +1041,252 @@ describe('Francisco\'s requests of November 29 and December 1: a plain yes to th
     const id = await reply(open, 'Confirmo');
     await read(open, id, assess({ intent: 'nothing_to_do' }));
     expect((await matter(open))!.booking).toBeNull();
+  });
+});
+
+describe("Dusko's test of December 3, replayed: \"tomorrow at 5 PM, and availability next week\"", () => {
+  // the stored request: Dubai (UTC+4), drafted at 00:19 on Friday Dec 4, so "tomorrow at 5 PM" is
+  // Saturday Dec 5, 17:00 (13:00 UTC); the plan ends Fri Dec 11, 23:59. The old plan held ONLY that
+  // time, so "What about next Monday?" got the Saturday time again, with "no free time then".
+  const DUBAI = 'Asia/Dubai';
+  const SAT_FIVE = { start: '2026-12-05T13:00:00.000Z', end: '2026-12-05T13:30:00.000Z' };
+  const WITH_WEEK = 'Arrange a meeting with Sven at carlos@example.com tomorrow at 5 PM, and ask his availability for next week.';
+  const ONLY_TIME = 'Arrange a meeting with Sven at carlos@example.com tomorrow at 5 PM.';
+  const SAID = 'I will not be available tomorrow.\nWhat about next Monday?';
+
+  async function duskoMatter(request: string) {
+    const clock = { now: new Date('2026-12-03T20:19:19.000Z') };
+    let seq = 0;
+    const calendar = new FakeCalendar();
+    const ctx = makeDeps({ now: () => clock.now, random: () => `r${++seq}`, meetings: calendar, prices: { inPerM: 0.4, outPerM: 1.6 }, autoSchedule: true });
+    ctx.llm.queue.push(
+      proposal({
+        title: 'Meeting with Sven',
+        contacts: [{ name: 'Sven', email: 'carlos@example.com' }],
+        goal: 'Arrange a meeting with Sven for tomorrow at 5 PM, and ask for availability for the next week if needed.',
+        may_ask: ['confirm whether tomorrow at 5 PM works', 'share availability for next week'],
+        meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-12-05T17:00', end: '2026-12-05T17:30' }] },
+        ends_at: '2026-12-11T23:59',
+        first_email: {
+          subject: 'Meeting tomorrow at 5 PM',
+          text: 'Hi Sven,\n\nI am writing on behalf of Test to arrange a meeting tomorrow at 5 PM. Please let us know if that works for you, and share your availability for next week as well.\n\nBest,',
+        },
+      }),
+    );
+    const draft = await handleMatterDraft(CALLER, { text: request, source: 'text', language: 'en', timeZone: DUBAI }, ctx.deps);
+    await handleMatterConfirm(CALLER, { matterId: draft.matterId, draftHash: draft.draftHash }, ctx.deps);
+    clock.now = new Date('2026-12-03T20:24:06.000Z');
+    return { ...ctx, clock, calendar, draft, matterId: draft.matterId };
+  }
+
+  it('the plan keeps the exact time AND allows the working days until the end date', async () => {
+    const ctx = await duskoMatter(WITH_WEEK);
+    const doc = (await matter(ctx))!;
+    expect(doc.mandate!.meeting!.windows).toEqual([SAT_FIVE, { start: '2026-12-03T20:00:00.000Z', end: '2026-12-11T19:59:00.000Z' }]);
+    // the exact time is still the proposed one, so a plain yes books it
+    expect(doc.offeredSlots).toEqual([SAT_FIVE]);
+  });
+
+  it('the first email names the proposed day, time and zone, before the closing', async () => {
+    const ctx = await duskoMatter(WITH_WEEK);
+    const text = ctx.sender.sent[0]!.text;
+    expect(text).toContain('arrange a meeting tomorrow at 5 PM.');
+    expect(text).toContain('share your availability for next week as well.\n\nProposed time: Sat, Dec 5, 5:00 PM to 5:30 PM (Dubai time).\n\nBest,');
+  });
+
+  it('"What about next Monday?" after turning tomorrow down: free times on Monday, never Saturday again', async () => {
+    const ctx = await duskoMatter(WITH_WEEK);
+    const id = await reply(ctx, SAID);
+    await read(ctx, id, assess({ intent: 'picks_time', time_words: 'next Monday', quote: SAID }));
+    const offeredNow = (await matter(ctx))!.offeredSlots;
+    expect(offeredNow).toHaveLength(3);
+    // Monday Dec 7, inside working hours (9:00 to 18:00 Dubai = 05:00 to 14:00 UTC)
+    expect(offeredNow.every((slot) => slot.start.startsWith('2026-12-07') && slot.start >= '2026-12-07T05:00' && slot.end <= '2026-12-07T14:00:00.000Z')).toBe(true);
+    const sent = ctx.sender.sent.at(-1)!.text;
+    expect(sent).toContain('These times work for');
+    expect(sent).not.toContain('no free time');
+    expect(sent).not.toContain('Sat, Dec 5');
+  });
+
+  it('with the old plan (only Saturday at 5 PM), Monday is outside it: a card, and nothing is sent', async () => {
+    const ctx = await duskoMatter(ONLY_TIME);
+    expect((await matter(ctx))!.mandate!.meeting!.windows).toEqual([SAT_FIVE]);
+    const id = await reply(ctx, SAID);
+    await read(ctx, id, assess({ intent: 'picks_time', time_words: 'next Monday', quote: SAID }));
+    expect(ctx.sender.sent).toHaveLength(1);
+    // the card names the day it understood
+    expect(pending(ctx)).toEqual([expect.objectContaining({ kind: 'time_proposal', reason: 'outside_windows', quote: SAID, day: '2026-12-07' })]);
+  });
+
+  it('a time offered before is never offered again, and a turned-down day not either', async () => {
+    const ctx = await duskoMatter(WITH_WEEK);
+    const id = await reply(ctx, 'Tomorrow does not work. When else are you free?');
+    await read(ctx, id, assess({ intent: 'asks_for_times', quote: 'When else are you free?' }));
+    const offeredNow = (await matter(ctx))!.offeredSlots;
+    expect(offeredNow.length).toBeGreaterThan(0);
+    expect(offeredNow.some((slot) => slot.start.startsWith('2026-12-05'))).toBe(false);
+  });
+
+  it('asksOtherTimes and withProposedTime', () => {
+    expect(asksOtherTimes(WITH_WEEK)).toBe(true);
+    expect(asksOtherTimes('Reunión mañana a las 5 y pregunta su disponibilidad la próxima semana')).toBe(true);
+    expect(asksOtherTimes(ONLY_TIME)).toBe(false);
+    expect(asksOtherTimes('Ask if he is available tomorrow at 5 PM')).toBe(false);
+    const es = withProposedTime('Hola Sven,\n\nTe escribo para una reunión mañana a las 5.\n\nSaludos,', [SAT_FIVE], DUBAI, 'es');
+    expect(es).toContain('Hora propuesta: sáb, 5 dic, 17:00 a 17:30 (hora de Dubái).\n\nSaludos,');
+    // already there: kept once
+    expect(withProposedTime(es, [SAT_FIVE], DUBAI, 'es')).toBe(es);
+    expect(withProposedTime('Hi', [], DUBAI, 'en')).toBe('Hi');
+  });
+});
+
+describe("Dusko's test of December 3, replayed: \"Yes, it works for me.\" after Move", () => {
+  const SAT_FIVE = { start: '2026-11-14T16:00:00.000Z', end: '2026-11-14T16:30:00.000Z' };
+  const atFive = { meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-11-14T17:00', end: '2026-11-14T17:30' }] } };
+
+  async function bookedMatter() {
+    const ctx = await activeMatter({ autoSchedule: true }, atFive);
+    ctx.clock.now = new Date(NOW.getTime() + 2 * HOUR);
+    await read(ctx, await reply(ctx, 'Confirmo'), assess({ intent: 'nothing_to_do' }));
+    expect((await matter(ctx))!.booking).toMatchObject({ start: SAT_FIVE.start });
+    ctx.clock.now = new Date(NOW.getTime() + 3 * HOUR);
+    return ctx;
+  }
+
+  it.each(['picks_time', 'goal_reached', 'nothing_to_do'])('a plain yes read as %s: nothing to do, no card, no email', async (intent) => {
+    const ctx = await bookedMatter();
+    const sentBefore = ctx.sender.sent.length;
+    const cardsBefore = pending(ctx).length;
+    const outcome = await read(ctx, await reply(ctx, 'Yes, it works for me.'), assess({ intent, quote: 'Yes, it works for me.', time_words: intent === 'picks_time' ? 'Yes, it works for me.' : null }));
+    expect(outcome).toBe('nothing_to_do');
+    expect(ctx.sender.sent).toHaveLength(sentBefore);
+    expect(pending(ctx)).toHaveLength(cardsBefore);
+    expect(pending(ctx).some((c) => c.kind === 'time_proposal')).toBe(false);
+  });
+
+  it('naming the booked time itself is a confirmation too', async () => {
+    const ctx = await bookedMatter();
+    const said = 'Saturday November 14 at 17:00 works for me.';
+    await read(ctx, await reply(ctx, said), assess({ intent: 'picks_time', quote: said, time_words: 'Saturday November 14 at 17:00' }));
+    expect(pending(ctx).some((c) => c.kind === 'time_proposal')).toBe(false);
+  });
+
+  it('another time after the booking still asks the owner', async () => {
+    const ctx = await bookedMatter();
+    const said = 'Actually, can we do Monday November 16 at 10:00 instead?';
+    await read(ctx, await reply(ctx, said), assess({ intent: 'picks_time', quote: said, time_words: 'Monday November 16 at 10:00' }));
+    expect(pending(ctx).some((c) => c.kind === 'time_proposal')).toBe(true);
+  });
+});
+
+describe("the user's test of December 3, replayed: 'What about Tomorrow?' when tomorrow is a day off", () => {
+  // the stored request: Dubai, drafted at 02:06 on Friday Dec 4 local; the plan is "next week" as one
+  // whole-day window (Fri Dec 4 to Thu Dec 10). Sven's "What about Tomorrow?" is Saturday Dec 5 there,
+  // not a working day: it was a card ("outside the times you allowed"); now the nearest free times
+  // go out by themselves, and the email says Test does not meet on Saturday
+  const DUBAI = 'Asia/Dubai';
+
+  async function nextWeekMatter() {
+    const clock = { now: new Date('2026-12-03T22:06:41.000Z') };
+    let seq = 0;
+    const calendar = new FakeCalendar();
+    const ctx = makeDeps({ now: () => clock.now, random: () => `r${++seq}`, meetings: calendar, prices: { inPerM: 0.4, outPerM: 1.6 }, autoSchedule: true });
+    ctx.llm.queue.push(
+      proposal({
+        title: 'Next meeting',
+        contacts: [{ name: 'Sven', email: 'carlos@example.com' }],
+        goal: 'Arrange the next meeting with Sven for one week.',
+        may_ask: ["Sven's availability for next week"],
+        meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-12-04T00:00', end: '2026-12-10T23:59' }] },
+        ends_at: '2026-12-11T23:59',
+        first_email: { subject: 'Meeting next week', text: 'Hi Sven,\n\nI am writing on behalf of Test to arrange the next meeting. Could you share your availability for next week?\n\nBest,' },
+      }),
+    );
+    const draft = await handleMatterDraft(CALLER, { text: 'Arrange the next meeting with Sven at carlos@example.com for one week', source: 'text', language: 'en', timeZone: DUBAI }, ctx.deps);
+    await handleMatterConfirm(CALLER, { matterId: draft.matterId, draftHash: draft.draftHash }, ctx.deps);
+    clock.now = new Date('2026-12-03T22:07:35.000Z');
+    return { ...ctx, clock, calendar, draft, matterId: draft.matterId };
+  }
+
+  it("'Tomorrow' counts from the sender's own day when the email says where their clock is: Friday, not Saturday", async () => {
+    // the real case: the owner's phone was on Dubai time (already Friday there), the contact
+    // wrote on Thursday afternoon (UTC-8). Their tomorrow is Friday, a working day
+    const ctx = await nextWeekMatter();
+    const id = await reply(ctx, 'What about Tomorrow?', TRUSTED, { Date: 'Thu, 3 Dec 2026 14:07:35 -0800' });
+    await read(ctx, id, assess({ intent: 'picks_time', quote: 'What about Tomorrow?', time_words: 'Tomorrow' }));
+    expect(pending(ctx)).toEqual([]);
+    const offeredNow = (await matter(ctx))!.offeredSlots;
+    expect(offeredNow).toHaveLength(3);
+    expect(offeredNow.every((slot) => slot.start.startsWith('2026-12-04'))).toBe(true);
+    expect(ctx.sender.sent.at(-1)!.text).toContain('These times work for');
+  });
+
+  it("without that, tomorrow is the owner's Saturday, a day off: the nearest working-day times go out, and the email names the day off", async () => {
+    const ctx = await nextWeekMatter();
+    // "+0000" says nothing about where the sender is: the owner's zone decides
+    const id = await reply(ctx, 'What about Tomorrow?', TRUSTED, { Date: 'Thu, 3 Dec 2026 22:07:35 +0000' });
+    await read(ctx, id, assess({ intent: 'picks_time', quote: 'What about Tomorrow?', time_words: 'Tomorrow' }));
+    expect(pending(ctx)).toEqual([]);
+    const offeredNow = (await matter(ctx))!.offeredSlots;
+    expect(offeredNow).toHaveLength(3);
+    // never the weekend (Sat Dec 5, Sun Dec 6)
+    expect(offeredNow.some((slot) => slot.start.startsWith('2026-12-05') || slot.start.startsWith('2026-12-06'))).toBe(false);
+    const sent = ctx.sender.sent.at(-1)!.text;
+    expect(sent).toContain('does not have meetings on Sat, Dec 5, so these are the nearest free times for a 30 minute meeting (Dubai time):');
+    expect(sent).not.toContain('no free time');
+  });
+
+  it('says it in Spanish too, and with one time in the singular', () => {
+    const slot = { start: '2026-12-07T05:00:00.000Z', end: '2026-12-07T05:30:00.000Z' };
+    const es = offerTimesText({ contactName: 'Sven', ownerName: 'Test', slots: [slot], durationMinutes: 30, timeZone: DUBAI, language: 'es', nearest: true, closed: { day: '2026-12-05' } });
+    expect(es).toContain('Gracias. Test no tiene reuniones el sáb, 5 dic, así que esta es la hora libre más cercana para una reunión de 30 minutos (hora de Dubái):');
+    const en = offerTimesText({ contactName: 'Sven', ownerName: '', slots: [slot, slot], durationMinutes: 30, timeZone: DUBAI, language: 'en', nearest: true, closed: { day: null } });
+    expect(en).toContain('Thank you. There are no meetings on those days, so these are the nearest free times');
+  });
+});
+
+describe("the user's test of December 3, replayed: 'What about next Monday?' said on a Friday", () => {
+  // Dubai, drafted at 02:29 on Friday Dec 4 local: "tomorrow at 5 PM, and availability over the next
+  // two weeks". Sven: "What about next Monday?". It offered Mon Dec 7 AND Mon Dec 14, one time each.
+  const DUBAI = 'Asia/Dubai';
+  const SAID = 'Tomorrow is not available for me.\nWhat about next Monday?';
+
+  async function twoWeeksMatter() {
+    const clock = { now: new Date('2026-12-03T22:29:57.000Z') };
+    let seq = 0;
+    const calendar = new FakeCalendar();
+    const ctx = makeDeps({ now: () => clock.now, random: () => `r${++seq}`, meetings: calendar, prices: { inPerM: 0.4, outPerM: 1.6 }, autoSchedule: true });
+    ctx.llm.queue.push(
+      proposal({
+        title: 'Meeting with Sven',
+        contacts: [{ name: 'Sven', email: 'carlos@example.com' }],
+        goal: 'Confirm the meeting for Saturday, December 5 at 5 PM, or find another time in the next two weeks.',
+        may_ask: ['confirm the meeting for Saturday at 5 PM', 'availability over the next two weeks'],
+        meeting: { needed: true, duration_minutes: 30, windows: [{ start: '2026-12-05T17:00', end: '2026-12-05T17:30' }] },
+        ends_at: '2026-12-18T23:59',
+      }),
+    );
+    const draft = await handleMatterDraft(CALLER, { text: 'Meeting with Sven at carlos@example.com tomorrow at 5 PM, and ask his availability over the next two weeks', source: 'text', language: 'en', timeZone: DUBAI }, ctx.deps);
+    await handleMatterConfirm(CALLER, { matterId: draft.matterId, draftHash: draft.draftHash }, ctx.deps);
+    clock.now = new Date('2026-12-03T22:31:22.000Z');
+    return { ...ctx, clock, calendar, draft, matterId: draft.matterId };
+  }
+
+  it('three times on the coming Monday (Dec 7), none on Dec 14', async () => {
+    const ctx = await twoWeeksMatter();
+    await read(ctx, await reply(ctx, SAID), assess({ intent: 'picks_time', quote: SAID, time_words: 'next Monday' }));
+    const offeredNow = (await matter(ctx))!.offeredSlots;
+    expect(offeredNow).toHaveLength(3);
+    expect(offeredNow.every((slot) => slot.start.startsWith('2026-12-07'))).toBe(true);
+    expect(ctx.sender.sent.at(-1)!.text).not.toContain('Dec 14');
+  });
+
+  it('two named days still get three times in all', () => {
+    const fromMs = Date.parse('2026-11-12T10:00:00.000Z');
+    const toMs = Date.parse('2026-11-30T17:00:00.000Z');
+    const allowed = allowedRanges(meeting30, ZONE, fromMs, toMs);
+    const result = offerSlots({ busy: [], allowed, durationMinutes: 30, zone: ZONE, count: 3, range: { dates: ['2026-11-17', '2026-11-18'], part: null }, fromMs, toMs });
+    expect(result.slots).toHaveLength(3);
+    expect(result.slots.filter((slot) => slot.start.startsWith('2026-11-17'))).toHaveLength(2);
   });
 });

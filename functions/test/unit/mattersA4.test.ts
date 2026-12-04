@@ -164,7 +164,9 @@ describe('the monthly allowance', () => {
     const next = ctx.store.cardList('u1', matterId).find((c) => c.kind === 'reply_draft' && c.status === 'pending')!;
     await expect(handleMatterDecide(CALLER, { matterId, target: 'approval', id: next.id, action: 'approve', draftHash: next.draftHash }, ctx.deps)).rejects.toMatchObject({ details: { limit: 'emails' } });
     expect(ctx.sender.sent).toHaveLength(2);
-    expect(ctx.store.cardList('u1', matterId).find((c) => c.id === next.id)).toMatchObject({ sendState: 'failed' });
+    // audit of December 3: the card waits again (pending), so it can be sent when the month renews
+    expect(ctx.store.cardList('u1', matterId).find((c) => c.id === next.id)).toMatchObject({ status: 'pending', sendState: 'none' });
+    expect((await ctx.store.getMatter('u1', matterId))!.pendingApprovals).toBe(1);
   });
 
   it('the natural voice counts seconds; past the month\u2019s minutes it is refused with limit voice', async () => {

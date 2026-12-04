@@ -29,8 +29,7 @@ import { UpstreamError } from '../assistant/errors';
 import { safetyIdentifierFor } from '../assistant/llm';
 import type { PromptMessage } from '../assistant/prompt';
 import type { ToolDefinition } from '../assistant/tools';
-import { resolveDue } from '../commitments/due';
-import { readMeetingTimes } from './scheduling';
+import { readWords } from './reading';
 import { loadBusy } from './availability';
 import { composeMatterEmail } from './email';
 import { guardReply } from './guard';
@@ -48,15 +47,16 @@ import {
   type MatterDeps,
   type Tokens,
 } from './handlers';
+import { claimSend, releaseSend } from './allowance';
 import { requireConsent } from './settings';
 import { SpendCapReachedError } from './cost';
 import { threadSafeId } from './inbound';
 import { MATTER_LIMITS, draftEmailHash, withModelCall, type MatterApproval, type MatterDoc, type Slot, type StoredMessage } from './model';
 import { mandateText, threadText } from './read';
-import { THREAD_MESSAGES, cardDoc } from './replies';
+import { THREAD_MESSAGES, cardDoc, sendCard } from './replies';
 import { nextActionAt } from './schedule';
 import { checkSend } from './sendCheck';
-import { MOVE_TEXT, formatInstant, localDates, movedText, replySubject } from './text';
+import { MOVE_TEXT, formatInstant, localDates, movedConfirmText, movedText, replySubject } from './text';
 
 export const WRITE_TOOL = 'write_email';
 export const MOVE_TOOL = 'read_new_time';
@@ -153,8 +153,9 @@ async function countModelCall(uid: string, matterId: string, tokens: Tokens, dep
 /** The matter must be running with its first email out, or nothing can be written to the contact. */
 function requireWritable(doc: MatterDoc | null): MatterDoc {
   if (!doc) throw matterError('not_found');
-  if (doc.status === 'paused') throw matterError('not_allowed', 'This matter is paused. Resume it first.');
-  if (doc.status !== 'active' || !doc.mandate || !doc.firstSentAt) throw matterError('not_allowed', 'This matter is not running.');
+  if (doc.status === 'paused') throw matterError('not_allowed', 'This matter is paused. Resume it first.', 'not_active');
+  if (doc.status !== 'active' || !doc.mandate) throw matterError('not_allowed', 'This matter is not running.', 'not_active');
+  if (!doc.firstSentAt) throw matterError('not_allowed', 'The first email of this matter has not gone out.', 'first_email_not_sent');
   return doc;
 }
 
@@ -312,11 +313,10 @@ export function newStart(input: { args: Record<string, unknown> | null; words: s
     date = typeof input.args.date === 'string' && isLocalDate(input.args.date) ? input.args.date : null;
     time = typeof input.args.time === 'string' && CLOCK.test(input.args.time) ? input.args.time : null;
   } else {
-    const dates = [...new Set(resolveDue(input.words, todayInZone(zone, input.now)).dates.filter(isLocalDate))];
-    const times = readMeetingTimes(input.words);
-    date = dates.length === 1 ? dates[0]! : null;
-    // "from 10 am to 10 pm": the time it moves to is the last one said
-    time = times.length >= 1 ? times[times.length - 1]! : null;
+    const read = readWords(input.words, todayInZone(zone, input.now));
+    date = read.dates.length === 1 ? read.dates[0]! : null;
+    // "from 10 am to 10 pm": the time it moves to is the last one said (read as a range since Dec 3: its end)
+    time = read.to ?? (read.times.length >= 1 ? read.times[read.times.length - 1]! : null);
   }
   if (!date && !time) return null;
   try {
@@ -372,72 +372,121 @@ export function handleMatterMove(callerIn: MatterCaller | null, data: unknown, d
       return { matterId, slot, free: await isFree(deps, caller.uid, booking.meetingId, slot), moved: false, id: null, question: null };
     }
 
-    const startMs = Date.parse(parsed.data.start!);
-    if (startMs <= now.getTime()) return none(MOVE_TEXT.past(language));
-    const thread = await deps.store.listMessages(caller.uid, matterId, THREAD_MESSAGES);
-    const theirs = [...thread].reverse().find((m) => m.direction === 'inbound' && m.senderRole === 'contact') ?? null;
-    const threading = threadingFor(theirs ? [theirs] : thread);
-    const nowIso = now.toISOString();
-    const cardId = deps.store.newDocId();
-    type Moved = { kind: 'moved'; slot: Slot } | { kind: 'gone' | 'not_booked' | 'no_meeting' | 'same' };
-    const outcome = await deps.store.moveMeeting<Moved>(caller.uid, matterId, booking.meetingId, (doc, meeting) => {
-      if (!doc || doc.status !== 'active' || !doc.mandate) return { result: { kind: 'gone' } };
-      if (!doc.booking || doc.booking.meetingId !== booking.meetingId) return { result: { kind: 'not_booked' } };
-      if (!meeting || (meeting.deletedAt !== null && meeting.deletedAt !== undefined) || meeting.status === 'cancelled') return { result: { kind: 'no_meeting' } };
-      if (startMs === Date.parse(doc.booking.start)) return { result: { kind: 'same' } };
-      // the meeting keeps the length it has now (the owner may have changed it in the calendar)
-      const minutes = typeof meeting.durationMinutes === 'number' && meeting.durationMinutes > 0 ? Math.round(meeting.durationMinutes) : Math.round(length / 60_000);
-      const meetingZone = typeof meeting.timezone === 'string' && meeting.timezone ? meeting.timezone : zone;
-      const slot = { start: new Date(startMs).toISOString(), end: new Date(startMs + minutes * 60_000).toISOString() };
-      const local = toLocalDateTime(new Date(startMs), meetingZone);
-      const contact = meetingContact(doc, meeting);
-      const to = [contact.email];
-      const cc = doc.mandate.copyOwner === 'cc' && doc.ownerEmail ? [doc.ownerEmail] : [];
-      const composed = composeMatterEmail({
-        matter: doc,
-        matterId,
-        uid: caller.uid,
-        domain: deps.domain,
-        fromLocalPart: deps.fromLocalPart,
-        to,
-        cc,
-        subject: replySubject(threading.subject || doc.firstEmail?.subject || doc.title),
-        body: movedText({ contactName: contact.name, ownerName: doc.ownerName, from: { start: doc.booking.start, end: doc.booking.end }, to: slot, timeZone: zone, language: doc.mandate.language }),
-        inReplyTo: threading.inReplyTo,
-        references: threading.references,
-      });
-      const draft = { to, cc, subject: composed.subject.slice(0, MATTER_LIMITS.subjectChars), text: composed.text.slice(0, MATTER_LIMITS.bodyChars) };
-      const links = { inReplyTo: threading.inReplyTo, references: threading.references };
-      const nextBooking = { ...doc.booking, start: slot.start, end: slot.end };
-      const next: MatterDoc = { ...doc, booking: nextBooking };
-      return {
-        result: { kind: 'moved', slot },
-        meetingPatch: { startAt: slot.start, date: local.date, time: local.time, durationMinutes: minutes, updatedAt: nowIso, pushPending: true },
-        patch: { booking: nextBooking, pendingApprovals: doc.pendingApprovals + 1, updatedAt: nowIso },
-        events: [event('meeting_moved', nowIso, `${formatInstant(slot.start, zone, doc.language)} (${zone})`)],
-        cards: [
-          {
-            id: cardId,
-            doc: cardDoc({ kind: 'reply_draft', reason: 'meeting_moved', quote: null, from: `${contact.name} <${contact.email}>`, draft, draftHash: draftEmailHash(draft, links), threading: links, slot }, nowIso),
-          },
-        ],
-        schedule: { nextActionAt: nextActionAt(next) },
-      };
-    });
-    if (outcome.kind === 'gone') throw matterError('not_allowed', 'This matter is not running.');
+    const outcome = await moveBooking({ uid: caller.uid, matterId, startMs: Date.parse(parsed.data.start!), deps });
+    if (outcome.kind === 'past') return none(MOVE_TEXT.past(language));
+    if (outcome.kind === 'gone') throw matterError('not_allowed', 'This matter is not running.', 'not_active');
     if (outcome.kind === 'not_booked') return none(MOVE_TEXT.noBooking(language));
-    if (outcome.kind === 'no_meeting') throw matterError('not_allowed', 'The meeting is no longer in your calendar.');
+    if (outcome.kind === 'no_meeting') throw matterError('not_allowed', 'The meeting is no longer in your calendar.', 'meeting_missing');
     if (outcome.kind !== 'moved') return none(MOVE_TEXT.same(language));
-    // an older "the meeting moved" email still waiting names times that are out of date
-    for (const older of await deps.store.listCards(caller.uid, matterId, 'pending')) {
-      if (older.id === cardId || older.doc.kind !== 'reply_draft' || older.doc.reason !== 'meeting_moved') continue;
-      await deps.store.updateCard(caller.uid, matterId, older.id, (doc, card) =>
-        doc && card?.status === 'pending'
-          ? { result: null, card: { status: 'expired', updatedAt: nowIso }, patch: { pendingApprovals: Math.max(0, doc.pendingApprovals - 1), updatedAt: nowIso } }
-          : { result: null },
-      );
-    }
     logger.info('matters.meeting_moved', { uid: caller.uid, matterId });
-    return { matterId, slot: outcome.slot, free: await isFree(deps, caller.uid, booking.meetingId, outcome.slot), moved: true, id: cardId, question: null };
+    return { matterId, slot: outcome.slot, free: await isFree(deps, caller.uid, booking.meetingId, outcome.slot), moved: true, id: outcome.cardId, question: null };
   });
+}
+
+export type MoveOutcome = { kind: 'moved'; slot: Slot; cardId: string } | { kind: 'gone' | 'not_booked' | 'no_meeting' | 'same' | 'past' | 'busy' };
+
+/**
+ * Moves the booked meeting to `startMs` in ONE transaction: the calendar entry, the matter's
+ * booking, and the email that tells the contact.
+ * - As before (the owner used Move): that email is a card the owner sends ("the meeting is now X,
+ *   does the new time work for you?").
+ * - `confirm` (audit of December 3: the owner approved a new time the CONTACT asked for, a
+ *   booked_change card): the time must be free, and the email confirms the move and goes out at
+ *   once, through the send check and the send limits like every other email. When it cannot go
+ *   out now (a limit, or the check says no) it waits as a card.
+ */
+export async function moveBooking(input: { uid: string; matterId: string; startMs: number; deps: MatterDeps; confirm?: boolean }): Promise<MoveOutcome> {
+  const { uid, matterId, startMs, deps } = input;
+  const confirm = input.confirm === true;
+  const now = deps.now();
+  const nowIso = now.toISOString();
+  if (!Number.isFinite(startMs) || startMs <= now.getTime()) return { kind: 'past' };
+  const matter = await deps.store.getMatter(uid, matterId);
+  const booking = matter?.booking;
+  if (!matter || matter.status !== 'active' || !matter.mandate) return { kind: 'gone' };
+  if (!booking) return { kind: 'not_booked' };
+  const zone = matter.mandate.timeZone;
+  const length = Math.max(60_000, Date.parse(booking.end) - Date.parse(booking.start));
+  if (confirm && !(await isFree(deps, uid, booking.meetingId, { start: new Date(startMs).toISOString(), end: new Date(startMs + length).toISOString() }))) return { kind: 'busy' };
+  const thread = await deps.store.listMessages(uid, matterId, THREAD_MESSAGES);
+  const theirs = [...thread].reverse().find((m) => m.direction === 'inbound' && m.senderRole === 'contact') ?? null;
+  const threading = threadingFor(theirs ? [theirs] : thread);
+  const cardId = deps.store.newDocId();
+  // the confirmation is claimed before the move (sent once), and given back when the move does not happen
+  const sendable = confirm && checkSend({ matter, to: [matter.mandate.contacts[0]!.email], cc: [], now, enabled: deps.enabled, domain: deps.domain, requireFirstSent: true }).ok;
+  const claim = sendable && (await claimSend(deps, uid, now)) === 'ok';
+  let sending: MatterApproval | null = null;
+  type Moved = { kind: 'moved'; slot: Slot } | { kind: 'gone' | 'not_booked' | 'no_meeting' | 'same' };
+  const outcome = await deps.store.moveMeeting<Moved>(uid, matterId, booking.meetingId, (doc, meeting) => {
+    if (!doc || doc.status !== 'active' || !doc.mandate) return { result: { kind: 'gone' } };
+    if (!doc.booking || doc.booking.meetingId !== booking.meetingId) return { result: { kind: 'not_booked' } };
+    if (!meeting || (meeting.deletedAt !== null && meeting.deletedAt !== undefined) || meeting.status === 'cancelled') return { result: { kind: 'no_meeting' } };
+    if (startMs === Date.parse(doc.booking.start)) return { result: { kind: 'same' } };
+    // the meeting keeps the length it has now (the owner may have changed it in the calendar)
+    const minutes = typeof meeting.durationMinutes === 'number' && meeting.durationMinutes > 0 ? Math.round(meeting.durationMinutes) : Math.round(length / 60_000);
+    const meetingZone = typeof meeting.timezone === 'string' && meeting.timezone ? meeting.timezone : zone;
+    const slot = { start: new Date(startMs).toISOString(), end: new Date(startMs + minutes * 60_000).toISOString() };
+    const local = toLocalDateTime(new Date(startMs), meetingZone);
+    const contact = meetingContact(doc, meeting);
+    const to = [contact.email];
+    const cc = doc.mandate.copyOwner === 'cc' && doc.ownerEmail ? [doc.ownerEmail] : [];
+    const times = { contactName: contact.name, ownerName: doc.ownerName, from: { start: doc.booking.start, end: doc.booking.end }, to: slot, timeZone: zone, language: doc.mandate.language };
+    const composed = composeMatterEmail({
+      matter: doc,
+      matterId,
+      uid,
+      domain: deps.domain,
+      fromLocalPart: deps.fromLocalPart,
+      to,
+      cc,
+      subject: replySubject(threading.subject || doc.firstEmail?.subject || doc.title),
+      body: confirm ? movedConfirmText(times) : movedText(times),
+      inReplyTo: threading.inReplyTo,
+      references: threading.references,
+    });
+    const draft = { to, cc, subject: composed.subject.slice(0, MATTER_LIMITS.subjectChars), text: composed.text.slice(0, MATTER_LIMITS.bodyChars) };
+    const links = { inReplyTo: threading.inReplyTo, references: threading.references };
+    const nextBooking = { ...doc.booking, start: slot.start, end: slot.end };
+    const next: MatterDoc = { ...doc, booking: nextBooking };
+    const card = cardDoc(
+      {
+        kind: 'reply_draft',
+        reason: claim ? null : confirm ? (sendable ? 'cap_reached' : 'send_failed') : 'meeting_moved',
+        quote: null,
+        from: `${contact.name} <${contact.email}>`,
+        draft,
+        draftHash: draftEmailHash(draft, links),
+        threading: links,
+        slot,
+        ...(claim ? { status: 'approved' as const, sendState: 'sending' as const, sendClaimedAt: nowIso, decidedAt: nowIso } : {}),
+      },
+      nowIso,
+    );
+    sending = claim ? card : null;
+    return {
+      result: { kind: 'moved', slot },
+      meetingPatch: { startAt: slot.start, date: local.date, time: local.time, durationMinutes: minutes, updatedAt: nowIso, pushPending: true },
+      patch: { booking: nextBooking, pendingApprovals: doc.pendingApprovals + (claim ? 0 : 1), updatedAt: nowIso },
+      events: [event('meeting_moved', nowIso, `${formatInstant(slot.start, zone, doc.language)} (${zone})`)],
+      cards: [{ id: cardId, doc: card }],
+      schedule: { nextActionAt: nextActionAt(next) },
+    };
+  });
+  if (outcome.kind !== 'moved') {
+    if (claim) await releaseSend(deps, uid, now);
+    return outcome;
+  }
+  // an older "the meeting moved" email still waiting names times that are out of date
+  await deps.store.expireCards(uid, matterId, nowIso, (card, id) => id !== cardId && card.kind === 'reply_draft' && card.reason === 'meeting_moved');
+  const claimed: MatterApproval | null = sending;
+  if (claimed) {
+    try {
+      const fresh = await deps.store.getMatter(uid, matterId);
+      if (fresh) await sendCard(uid, matterId, cardId, claimed, fresh, deps);
+    } catch (error) {
+      // the claim stays 'sending': never sent twice
+      logger.error('matters.move_confirmation_failed', { uid, matterId, errorName: error instanceof Error ? error.name : 'unknown' });
+    }
+  }
+  return { kind: 'moved', slot: outcome.slot, cardId };
 }
