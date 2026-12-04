@@ -44,6 +44,7 @@ import {
   type MatterConfirmResponse,
   type MatterDraftResponse,
   type MatterErrorCode,
+  type MatterRefusalWhy,
   type MatterLimitKind,
   type MatterSendOutcome,
   type MatterUnknownCause,
@@ -62,8 +63,10 @@ import type { SenderCheck } from './mailCheck';
 import {
   EMPTY_USAGE,
   MATTER_LIMITS,
+  SAME_EMAIL_MARKER_DAYS,
   SENDING_WINDOW_MS,
   draftHash,
+  inboundMessageKey,
   isOwnDomain,
   mailboxOf,
   matterDocSchema,
@@ -218,9 +221,10 @@ const MESSAGES: Readonly<Record<MatterErrorCode, string>> = {
   consent_required: 'Agree to how the assistant uses your data first.',
 };
 
-export function matterError(reason: MatterErrorCode, message: string = MESSAGES[reason]): HttpsError {
-  // A4: a rate_limited error without a named limit is the daily drafts cap
-  return new HttpsError(MATTER_ERROR_HTTPS_CODES[reason], message, reason === 'rate_limited' ? { reason, limit: 'drafts' } : { reason });
+export function matterError(reason: MatterErrorCode, message: string = MESSAGES[reason], why?: MatterRefusalWhy): HttpsError {
+  // A4: a rate_limited error without a named limit is the daily drafts cap. Audit of December 3:
+  // a refusal may say why (the time is no longer free, the matter is paused), so the apps can too
+  return new HttpsError(MATTER_ERROR_HTTPS_CODES[reason], message, reason === 'rate_limited' ? { reason, limit: 'drafts' } : why ? { reason, why } : { reason });
 }
 
 const LIMIT_MESSAGES: Readonly<Record<MatterLimitKind, string>> = {
@@ -443,7 +447,28 @@ export async function handleMatterDraft(callerIn: MatterCaller | null, data: unk
     throw matterError('unauthenticated');
   }
   logger.info('matters.drafted', { uid: caller.uid, matterId, complete: doc.mandate !== null, questions: doc.questions.length });
+  await dropOldDrafts(caller.uid, matterId, deps, now);
   return draftView(matterId, doc, deps);
+}
+
+/** The default MATTERS_RETENTION_DAYS (retention.ts DEFAULT_RETENTION_DAYS). */
+const DRAFT_KEEP_DAYS = 90;
+const OLD_DRAFTS_PER_CALL = 5;
+
+/**
+ * Audit of December 3: drafts that were never confirmed or cancelled stayed for ever. A new draft
+ * has a retention entry (store.createMatter) and is deleted by matterTick's purge; this removes
+ * the owner's older ones, written before that, when they start a new matter. Never fails the call.
+ */
+async function dropOldDrafts(uid: string, exceptId: string, deps: MatterDeps, now: Date): Promise<void> {
+  try {
+    const before = new Date(now.getTime() - Math.max(1, deps.retentionDays ?? DRAFT_KEEP_DAYS) * 86_400_000).toISOString();
+    const old = (await deps.store.listMatters(uid, ['draft'])).filter(({ id, doc }) => id !== exceptId && doc.updatedAt <= before);
+    for (const { id } of old.slice(0, OLD_DRAFTS_PER_CALL)) await deps.store.deleteMatter(uid, id);
+    if (old.length) logger.info('matters.old_drafts_deleted', { uid, count: Math.min(old.length, OLD_DRAFTS_PER_CALL) });
+  } catch (error) {
+    logger.warn('matters.old_drafts_failed', { uid, errorName: error instanceof Error ? error.name : 'unknown' });
+  }
 }
 
 export function handleMatterRevise(callerIn: MatterCaller | null, data: unknown, deps: MatterDeps): Promise<MatterDraftResponse> {
@@ -599,6 +624,10 @@ async function confirmMatter(callerIn: MatterCaller | null, data: unknown, deps:
       result: { kind: 'send', doc: next, email, first: !retry },
       patch: { ...activation, ...claim },
       events: retry ? [] : [event('mandate_confirmed', nowIso)],
+      // audit of December 3: the end date is on the schedule from the moment the matter runs, so a
+      // first email that fails or cannot be confirmed never leaves it open for ever (a sent one
+      // sets the first follow-up over it)
+      ...(retry ? {} : { schedule: { nextActionAt: new Date(Date.parse(doc.mandate!.endsAt)).toISOString() } }),
     };
   });
   if (outcome.kind === 'not_found') throw matterError('not_found');
@@ -609,15 +638,20 @@ async function confirmMatter(callerIn: MatterCaller | null, data: unknown, deps:
     throw matterError('not_allowed');
   }
   if (outcome.kind === 'settled') return confirmResponse(matterId, outcome.outcome, outcome.unknownCause);
-  if (outcome.first && deps.monthly) {
-    // A4: counted without a limit (checked above); a counter that fails never stops the send
-    await deps.store.consumeMonthly(caller.uid, monthKeyOf(now), { matters: 1, emails: 1 }, {}, nowIso).catch((error: unknown) => {
+  if (deps.monthly) {
+    // A4: counted without a limit (checked above); a counter that fails never stops the send.
+    // A retry after a clear refusal counts its email again (the refused one was given back)
+    await deps.store.consumeMonthly(caller.uid, monthKeyOf(now), outcome.first ? { matters: 1, emails: 1 } : { emails: 1 }, {}, nowIso).catch((error: unknown) => {
       logger.warn('matters.allowance_count_failed', { uid: caller.uid, errorName: error instanceof Error ? error.name : 'unknown' });
     });
   }
   // A5: a matter that keeps the owner informed by a daily summary needs one scheduled
   if (outcome.first && outcome.doc.mandate?.copyOwner === 'daily_summary') await scheduleDailySummary(caller.uid, deps);
   const sent = await sendFirstEmail(caller.uid, matterId, outcome.doc, outcome.email, deps);
+  // audit of December 3: a clear refusal sent nothing, so its email is given back on the month's count
+  if (sent.outcome === 'failed' && deps.monthly) {
+    await deps.store.releaseSend(caller.uid, null, monthKeyOf(now), nowIso).catch(() => undefined);
+  }
   return confirmResponse(matterId, sent.outcome, sent.unknownCause);
 }
 
@@ -701,6 +735,19 @@ async function sendFirstEmail(
 // matterCancel
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Audit of December 3: a matter that ended (done or cancelled) keeps no card waiting. Before, a
+ * cancelled request still showed "They proposed a time: book it?", and the button failed.
+ */
+export async function closeCards(deps: Pick<MatterDeps, 'store'>, uid: string, matterId: string, nowIso: string): Promise<void> {
+  try {
+    await deps.store.expireCards(uid, matterId, nowIso, () => true);
+  } catch (error) {
+    // the apps do not offer decisions on an ended matter either
+    logger.warn('matters.close_cards_failed', { uid, matterId, errorName: error instanceof Error ? error.name : 'unknown' });
+  }
+}
+
 export function handleMatterCancel(callerIn: MatterCaller | null, data: unknown, deps: MatterDeps): Promise<MatterCancelResponse> {
   return readable(() => cancelMatter(callerIn, data, deps));
 }
@@ -724,6 +771,7 @@ async function cancelMatter(callerIn: MatterCaller | null, data: unknown, deps: 
     };
   });
   if (!found) throw matterError('not_found');
+  await closeCards(deps, caller.uid, matterId, nowIso);
   return { matterId, status: 'cancelled' };
 }
 
@@ -749,6 +797,8 @@ export interface WatchInbound {
 
 /** Replies to a matter that ended are still kept for this long (shown, never acted on). */
 export const INBOUND_AFTER_END_DAYS = 7;
+/** The read outcome of an email that arrived while its matter was paused (kept, not read yet). */
+export const PAUSED_OUTCOME = 'paused';
 
 /**
  * Whether an inbound email is stored for this matter: while it is active or paused, and up to
@@ -817,6 +867,7 @@ export async function recordUndeliverable(
             updatedAt: nowIso,
             decidedAt: null,
             slot: null,
+            day: null,
             offers: [],
           },
         },
@@ -865,19 +916,27 @@ export async function handleInboundEmail(
     : null;
   // only an active matter's mail is read by the model (matterInboundRead); the rest is kept only
   const readState = matter.status === 'active' ? 'none' : 'skipped';
+  const fromContact = senderRole === 'contact' && !email.autoReply;
   // a contact's own email (not an automatic reply) stops the follow-up clock
-  const patch = senderRole === 'contact' && !email.autoReply ? { lastInboundAt: nowIso } : undefined;
+  const patch: Partial<MatterDoc> = fromContact ? { lastInboundAt: nowIso } : {};
+  // audit of December 3: a first email whose send could not be confirmed did go out when the
+  // contact answers it (only that email carries this matter's address), so the matter can answer
+  // them. A clear refusal ('failed') stays as it is: nothing went out.
+  if (fromContact && !matter.firstSentAt && (matter.firstSendState === 'unknown' || matter.firstSendState === 'sending')) {
+    const sentAt = matter.firstSendClaimedAt ?? matter.confirmedAt ?? nowIso;
+    Object.assign(patch, { firstSendState: 'sent', firstSentAt: sentAt, firstSendUnknownCause: null, lastOutboundAt: matter.lastOutboundAt ?? sentAt });
+  }
+  const stored = toMatterMessage(email, nowIso, { auth, senderRole, readState });
+  // kept while paused: matterSetStatus resume queues the contact's newest one for the read
+  if (matter.status === 'paused') stored.readOutcome = PAUSED_OUTCOME;
   // never indexed: the Message-ID index holds only our own outgoing ids (a sender chooses theirs).
   // The marker is created in the same batch: a retry after a failed write is processed normally,
-  // a retry after a successful one is a duplicate.
-  const outcome = await deps.store.addInboundMessage(
-    match.uid,
-    match.matterId,
-    toMatterMessage(email, nowIso, { auth, senderRole, readState }),
-    event('email_received', nowIso, sender),
-    marker,
-    patch,
-  );
+  // a retry after a successful one is a duplicate. The same email (the sender's own Message-ID)
+  // delivered again under another provider id is a duplicate too: never read and answered twice.
+  const sameEmail = email.rfcMessageId
+    ? { key: inboundMessageKey(match.matterId, email.rfcMessageId), expiresAt: new Date(now.getTime() + SAME_EMAIL_MARKER_DAYS * 86_400_000).toISOString() }
+    : null;
+  const outcome = await deps.store.addInboundMessage(match.uid, match.matterId, stored, event('email_received', nowIso, sender), marker, Object.keys(patch).length ? patch : undefined, sameEmail);
   if (outcome === 'duplicate') return 'duplicate';
   logger.info('matters.inbound_stored', {
     uid: match.uid,

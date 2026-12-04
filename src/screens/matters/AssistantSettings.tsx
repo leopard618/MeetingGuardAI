@@ -43,6 +43,8 @@ export interface AssistantSettingsProps {
   navigation?: {
     addListener?(event: 'beforeRemove', listener: (event: { preventDefault(): void; data: { action: unknown } }) => void): () => void;
     dispatch?(action: unknown): void;
+    /** Whether the Requests screen is the one on top (the Android back button is handled only then). */
+    isFocused?(): boolean;
   };
 }
 
@@ -50,6 +52,11 @@ const DAYS = [1, 2, 3, 4, 5, 6, 0] as const;
 const LENGTHS = [null, 3, 7, 14, 30] as const;
 const MEETING_MINUTES = [15, 30, 45, 60] as const;
 const BRIEFING_MINUTES = [0, 15, 30, 60] as const;
+/** How the owner is kept informed: a copy of each email, or one summary a day. */
+const COPY_RULES: readonly { value: MatterPrefs['copyOwner']; icon: string; labelKey: string; testID: string }[] = [
+  { value: 'cc', icon: 'email-multiple-outline', labelKey: 'matters:settings.copyCc', testID: 'matters-settings-copy-cc' },
+  { value: 'daily_summary', icon: 'calendar-today', labelKey: 'matters:settings.copySummary', testID: 'matters-settings-copy-summary' },
+];
 type TimeKey = 'workStart' | 'workEnd' | 'summaryTime';
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -169,13 +176,17 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
   };
 
   // the Android back button does what the back arrow does (back to the assistant, asking first
-  // when something is not saved)
+  // when something is not saved). Dec 3 audit: only while the Requests screen is the one on top; a
+  // screen opened over this page (the chat, a meeting) gets its own back press.
   const backRef = useRef(back);
+  const focusedRef = useRef<(() => boolean) | undefined>(undefined);
   useEffect(() => {
     backRef.current = back;
+    focusedRef.current = navigation?.isFocused ? () => navigation.isFocused?.() !== false : undefined;
   });
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (focusedRef.current && !focusedRef.current()) return false;
       backRef.current();
       return true;
     });
@@ -272,7 +283,14 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
                   <ListRow
                     icon="email-fast-outline"
                     title={t('matters:settings.sendFromMailbox')}
-                    trailing={<Switch value={prefs.sendFrom === 'mailbox'} onValueChange={(on) => set('sendFrom', on ? 'mailbox' : 'assistant')} testID="matters-settings-send-from" />}
+                    trailing={
+                      <Switch
+                        value={prefs.sendFrom === 'mailbox'}
+                        onValueChange={(on) => set('sendFrom', on ? 'mailbox' : 'assistant')}
+                        accessibilityLabel={t('matters:settings.sendFromMailbox')}
+                        testID="matters-settings-send-from"
+                      />
+                    }
                     testID="matters-settings-send-from-row"
                   />
                   <ListRow icon="link-variant-off" title={t('matters:mailbox.disconnect')} tone="destructive" onPress={disconnect} disabled={busy !== null} accessibilityRole="button" testID="matters-mailbox-disconnect" />
@@ -299,7 +317,12 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
           <Stepper label={t('matters:settings.maxCount')} value={prefs.followUpMaxCount} min={0} max={10} onChange={(v) => set('followUpMaxCount', v)} testID="matters-settings-max" />
           <View style={[styles.summary, { backgroundColor: colors.surfaceVariant }]}>
             <Text variant="bodyMedium" testID="matters-settings-follow-summary">
-              {prefs.followUpMaxCount === 0 ? t('matters:settings.followUpsOff') : t('matters:settings.followUpsSummary', { every: prefs.followUpEveryDays, max: prefs.followUpMaxCount })}
+              {prefs.followUpMaxCount === 0
+                ? t('matters:settings.followUpsOff')
+                : t('matters:settings.followUpsSummary', {
+                    every: t('matters:settings.followUpsEvery', { count: prefs.followUpEveryDays }),
+                    max: t('matters:settings.followUpsMax', { count: prefs.followUpMaxCount }),
+                  })}
             </Text>
           </View>
         </Section>
@@ -347,14 +370,14 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
             testID="matters-settings-signature"
           />
           <Label>{t('matters:settings.copy')}</Label>
-          <SegmentedButtons
-            value={prefs.copyOwner}
-            onValueChange={(v) => set('copyOwner', v as MatterPrefs['copyOwner'])}
-            buttons={[
-              { value: 'cc', label: t('matters:settings.copyCc'), icon: 'email-multiple-outline', testID: 'matters-settings-copy-cc' },
-              { value: 'daily_summary', label: t('matters:settings.copySummary'), icon: 'calendar-today', testID: 'matters-settings-copy-summary' },
-            ]}
-          />
+          {/* Dec 3 audit: chips (they wrap onto a second line), so the Spanish labels are never cut */}
+          <View style={styles.chips}>
+            {COPY_RULES.map(({ value, icon, labelKey, testID }) => (
+              <Chip key={value} icon={icon} selected={prefs.copyOwner === value} showSelectedCheck={false} mode={prefs.copyOwner === value ? 'flat' : 'outlined'} onPress={() => set('copyOwner', value)} style={styles.chip} testID={testID}>
+                {t(labelKey)}
+              </Chip>
+            ))}
+          </View>
           <Hint>{t('matters:settings.copyHint')}</Hint>
           {prefs.copyOwner === 'daily_summary' ? (
             <>
@@ -398,7 +421,7 @@ export function AssistantSettings({ settings, mailbox, usage, language, onBack, 
                 icon="update"
                 title={t('matters:settings.applyOpen', { count: openMatters })}
                 supporting={t('matters:settings.applyOpenHint')}
-                trailing={<Switch value={applyToOpen} onValueChange={setApplyToOpen} testID="matters-settings-apply-open" />}
+                trailing={<Switch value={applyToOpen} onValueChange={setApplyToOpen} accessibilityLabel={t('matters:settings.applyOpen', { count: openMatters })} testID="matters-settings-apply-open" />}
                 testID="matters-settings-apply-open-row"
               />
             </ListGroup>

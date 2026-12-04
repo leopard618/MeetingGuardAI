@@ -39,6 +39,22 @@ export interface InboundEmail {
   spf: EmailAuth['spf'];
   autoReply: boolean;
   attachments: { name: string; type: string; size: number }[];
+  /** The UTC offset of the sender's clock in minutes, from the Date header; null when it does not say. */
+  sentOffsetMinutes: number | null;
+}
+
+/**
+ * The UTC offset at the end of an RFC 5322 date ("Thu, 12 Nov 2026 10:00:00 +0100" is 60). null
+ * without one, or for one that no clock on earth has. "GMT" and "UT" are 0, which says nothing
+ * about where the sender is (many servers write UTC), and is treated as unknown by the reader.
+ */
+export function offsetOfDate(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const match = /([+-])(\d{2}):?(\d{2})(?:\s*\([A-Za-z ]{1,10}\))?\s*$/.exec(value.trim());
+  if (!match) return null;
+  const minutes = Number(match[2]) * 60 + Number(match[3]);
+  if (Number(match[3]) > 59 || minutes > 14 * 60) return null;
+  return match[1] === '-' ? -minutes : minutes;
 }
 
 function rec(value: unknown): Record<string, unknown> | null {
@@ -233,6 +249,7 @@ export function parseInbound(payload: unknown): InboundEmail | null {
     spf: spfHint(root.Headers),
     autoReply: isAutoReply(root.Headers, subject),
     attachments: attachmentsOf(root.Attachments),
+    sentOffsetMinutes: offsetOfDate(root.Date),
   };
 }
 
@@ -296,5 +313,6 @@ export function toMatterMessage(
     readAttempts: 0,
     readClaimedAt: null,
     readOutcome: null,
+    sentOffsetMinutes: email.sentOffsetMinutes,
   };
 }

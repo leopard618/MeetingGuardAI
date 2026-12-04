@@ -55,6 +55,14 @@
       "spend": "Hoy se ha alcanzado el límite del asistente. Inténtalo mañana.",
       "open_matters": "Tienes demasiados encargos en marcha. Termina o cancela uno primero."
     },
+    "why": {
+      "slot_busy": "Esa hora ya no está libre en tu agenda.",
+      "slot_passed": "Esa hora ya ha pasado.",
+      "not_active": "Este encargo no está en marcha, así que no se ha hecho nada.",
+      "already_booked": "Este encargo ya tiene una reunión reservada. Usa Cambiar hora para moverla.",
+      "first_email_not_sent": "El primer correo de este encargo todavía no ha salido, así que no se puede enviar nada más.",
+      "meeting_missing": "La reunión reservada ya no está en tu agenda."
+    },
     "consent": "Primero acepta cómo usa el asistente tus datos."
   },
   "open": {
@@ -87,6 +95,7 @@
     "meetingBooked": "Reunión reservada: {{value}}",
     "pause": "Poner en pausa este encargo",
     "resume": "Reanudar este encargo",
+    "finish": "Marcar como terminado",
     "cost": "Coste hasta ahora: unos {{value}} ({{calls}}, {{emails}})",
     "usage": "Hasta ahora: {{calls}}, {{emails}}",
     "calls_one": "{{count}} llamada de IA",
@@ -101,8 +110,10 @@
     "deleted": "Encargo eliminado.",
     "firstFailed": "El primer correo no se envió. Puedes intentarlo de nuevo o cancelar el encargo.",
     "firstUnknown": "No está claro si el primer correo salió. Nunca se envía dos veces; tu copia muestra si llegó.",
+    "firstUnknownNoCopy": "No está claro si el primer correo salió. Nunca se envía dos veces.",
+    "firstSent": "Correo enviado.",
     "addEmailTitle": "Añadir un correo a este encargo",
-    "addEmailHow": "Reenvía el correo a esta dirección. El asistente prepara una respuesta para que la apruebes.",
+    "addEmailHow": "Reenvía el correo a esta dirección desde tu buzón de Outlook conectado. El asistente lo añade a este encargo y prepara una respuesta para que la apruebes. Solo funciona desde ese buzón.",
     "addEmailCopy": "Copiar dirección",
     "addEmailCopied": "Dirección copiada.",
     "addEmailClose": "Cerrar",
@@ -124,7 +135,8 @@
       "bounce": "Un correo no se ha podido entregar",
       "many_replies": "Muchas respuestas hoy",
       "owner_email": "Correo listo para enviar",
-      "owner_confirmed": "¿Reservar esta reunión?"
+      "owner_confirmed": "¿Reservar esta reunión?",
+      "booked_change": "Pide cambiar la reunión"
     },
     "reason": {
       "money": "Trata de dinero o precios, algo que nunca gestiono.",
@@ -148,7 +160,17 @@
       "no_meeting": "Una reunión no forma parte de este encargo.",
       "owner_message": "Me pediste que escribiera esto. No se envía nada hasta que toques Enviar.",
       "meeting_moved": "Has movido la reunión. Envía esto para que sepa la nueva hora.",
-      "owner_confirmed": "Confirmaste esta hora en tu correo. Resérvala con un toque y se lo confirmo."
+      "owner_confirmed": "Confirmaste esta hora en tu correo. Resérvala con un toque y se lo confirmo.",
+      "send_failed": "Este correo no se pudo enviar. Puedes enviarlo de nuevo.",
+      "booked_change": "Ya hay una reunión reservada. Pide cambiarla.",
+      "other_zone": "La respuesta menciona otra zona horaria, así que te pregunto primero."
+    },
+    "reasonDay": {
+      "outside_windows": "Ese día queda fuera de los días que permite este encargo.",
+      "after_end": "Ese día es posterior a la fecha límite de este encargo."
+    },
+    "reasonDraft": {
+      "cap_reached": "Hoy se alcanzó el límite de correos automáticos, así que este espera a que lo envíes."
     },
     "guard": {
       "title": "Revísalo antes de enviar, menciona:",
@@ -163,17 +185,21 @@
       "reply_draft": "Enviar esta respuesta",
       "goal_reached": "Marcar el encargo como terminado",
       "book": "Reservar esta hora",
+      "move": "Mover a esta hora",
       "owner_email": "Enviar este correo"
     },
     "decline": {
       "reply_draft": "No enviar",
       "goal_reached": "Todavía no",
       "book": "No reservar",
+      "move": "Mantener la hora reservada",
       "owner_email": "No enviar"
     },
     "markRead": "Marcar como leído",
     "noReply": "No se ha enviado nada. Respóndele tú si hace falta.",
-    "slot": "Hora: {{value}}"
+    "sendFailed": "El último intento de enviarlo falló. Puedes enviarlo de nuevo.",
+    "slot": "Hora: {{value}}",
+    "day": "Día: {{value}}"
   },
   "voice": {
     "speak": "Hablar",
@@ -197,6 +223,7 @@
     "changeTitle": "El encargo después del cambio",
     "confirmChange": "Aplicar este cambio",
     "answerChange": "Responde en el cuadro de arriba y toca Preguntar.",
+    "answerInBox": "Responde en el cuadro de arriba y toca Continuar.",
     "yes": {
       "pause": "Ponerlo en pausa",
       "resume": "Reanudarlo",
@@ -210,6 +237,7 @@
       "pause": "En pausa. No se envía nada hasta que lo reanudes.",
       "resume": "Reanudado.",
       "cancel": "Encargo cancelado. No se enviará nada más.",
+      "finish": "Encargo marcado como terminado. No se enviará nada más.",
       "change": "Cambio aplicado."
     }
   },
@@ -400,7 +428,11 @@
     "invalid": "El horario debe terminar después de empezar.",
     "subtitle": "Cómo trabaja tu asistente para ti. Los cambios se aplican al guardar.",
     "followUpsHint": "Cuando un contacto no responde, el asistente vuelve a escribir.",
-    "followUpsSummary": "Cada {{every}} días, como máximo {{max}} veces.",
+    "followUpsSummary": "{{every}}, {{max}}.",
+    "followUpsEvery_one": "Cada día",
+    "followUpsEvery_other": "Cada {{count}} días",
+    "followUpsMax_one": "como máximo una vez",
+    "followUpsMax_other": "como máximo {{count}} veces",
     "followUpsOff": "Sin seguimientos salvo que los pidas.",
     "workDays": "Días laborables",
     "pickDone": "Listo",
@@ -457,9 +489,12 @@
     "bookIt": "Reservar",
     "otherTime": "Otra hora",
     "booked": "Reservada. Ya está en tu agenda.",
+    "moved": "Movida. Ya está en tu agenda.",
     "line": {
       "proposed": "{{name}} propuso {{when}}",
+      "youProposed": "Propusiste {{when}}",
       "proposedText": "Te necesita: ¿reservo esta hora?",
+      "askedDay": "{{name}} pidió el {{day}}",
       "decide": "Necesita tu decisión",
       "replyReady": "La respuesta a {{name}} está lista",
       "emailReady": "Tu correo a {{name}} está listo",
@@ -477,6 +512,12 @@
       "pausedText": "No se envía nada hasta que lo reanudes",
       "waiting": "Esperando la respuesta de {{name}}",
       "waitingNoName": "Esperando una respuesta",
+      "firstFailed": "Tu correo a {{name}} no se envió",
+      "firstFailedNoName": "El primer correo no se envió",
+      "firstFailedText": "Ábrelo para intentarlo de nuevo",
+      "firstUnknown": "No se pudo confirmar tu correo a {{name}}",
+      "firstUnknownNoName": "No se pudo confirmar el primer correo",
+      "firstUnknownText": "Puede que haya salido. Nunca se envía dos veces",
       "nextReminder": "Próximo recordatorio {{day}}",
       "finished": "Terminado",
       "finishedOn": "Terminado {{day}}",
@@ -510,13 +551,15 @@
       "needsYou": "Te necesita",
       "inProgress": "En marcha",
       "finished": "Terminados ({{count}})",
-      "empty": "Aún no hay encargos. Di arriba lo que quieres y yo me encargo."
+      "empty": "Aún no hay encargos. Di arriba lo que quieres y yo me encargo.",
+      "loadFailed": "No se han podido cargar tus encargos ahora mismo. Comprueba tu conexión e inténtalo de nuevo."
     },
     "check": {
       "title": "Revisar y enviar",
       "to": "Para",
       "meeting": "Reunión",
       "meetingAny": "Un hueco libre antes de la fecha límite",
+      "meetingOr": "{{times}}, u otro hueco libre hasta el {{until}}",
       "minutes": "{{count}} min",
       "autoBook": "Cuando diga que sí, la añado a tu agenda",
       "askBook": "Antes de reservarla te pregunto",
@@ -570,6 +613,7 @@
       "repliedText": "Ahora mismo no necesitas hacer nada.",
       "paused": "En pausa",
       "pausedText": "No se envía nada hasta que lo reanudes.",
+      "pausedCards": "Este encargo está en pausa. Reanúdalo para decidir esto.",
       "resume": "Reanudar",
       "finished": "Terminado",
       "cancelled": "Cancelado",
@@ -578,9 +622,13 @@
       "writeNoName": "Escribirle",
       "ask": "Preguntar",
       "conversation": "Conversación",
+      "chatAll": "Ver los {{count}} correos",
+      "chatLatest": "Ver solo los últimos",
       "assistant": "Tu asistente",
       "owner": "Tú",
       "noEmails": "Los correos aparecen aquí cuando salen.",
+      "emailsFailed": "No se han podido cargar los correos ahora mismo.",
+      "emailsDeleted": "Los correos de este encargo se eliminaron al terminar el periodo de conservación.",
       "autoReply": "Respuesta automática",
       "notSent": "No enviado",
       "history": "Historial",
@@ -588,10 +636,13 @@
       "proposals": "Lo que prometieron",
       "book": "Reservar",
       "no": "No",
-      "ok": "Vale",
       "close": "Cerrarlo",
       "notYet": "Todavía no",
-      "otherTimeText": "Esa hora no me viene bien. Por favor, propón otro día y hora."
+      "otherTimeText": "Esa hora no me viene bien. Por favor, propón otro día y hora.",
+      "otherDayText": "Ese día no me viene bien. Por favor, propón otro día y hora.",
+      "otherAnyText": "Por favor, propón otro día y hora.",
+      "stateOpen": "abierto",
+      "stateClosed": "cerrado"
     },
     "settings": {
       "today": "Resumen del día",

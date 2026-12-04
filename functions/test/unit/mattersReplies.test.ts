@@ -111,7 +111,7 @@ describe('matterInboundRead', () => {
       reason: 'auto_reply_off',
       auto: false,
       sendState: 'none',
-      threading: { inReplyTo: '<CAF=abc123@mail.gmail.com>', references: ['<m1.r1@assistant.meetingguard.ai>', '<CAF=abc123@mail.gmail.com>'] },
+      threading: { inReplyTo: `<CAF=p-${providerSeq}@mail.gmail.com>`, references: ['<m1.r1@assistant.meetingguard.ai>', `<CAF=p-${providerSeq}@mail.gmail.com>`] },
     });
     // the inbound Reply-To is never used: only the contact's mandate address, plus the owner's copy
     expect(card!.draft).toMatchObject({ to: ['carlos@example.com'], cc: ['ana@example.com'], subject: 'Re: Updated proposal' });
@@ -267,7 +267,7 @@ describe('automatic replies (MATTERS_AUTO_REPLY on)', () => {
     const { messageId } = await reply(ctx);
     await read(ctx, messageId);
     expect(ctx.sender.sent).toHaveLength(2);
-    expect(ctx.sender.sent[1]).toMatchObject({ to: ['carlos@example.com'], inReplyTo: '<CAF=abc123@mail.gmail.com>', subject: 'Re: Updated proposal' });
+    expect(ctx.sender.sent[1]).toMatchObject({ to: ['carlos@example.com'], inReplyTo: `<CAF=p-${providerSeq}@mail.gmail.com>`, subject: 'Re: Updated proposal' });
     expect(cards(ctx)).toEqual([expect.objectContaining({ kind: 'reply_draft', status: 'approved', auto: true, sendState: 'sent', sendOutcome: 'sent' })]);
     expect(await matter(ctx)).toMatchObject({ pendingApprovals: 0, lastOutboundAt: new Date(NOW.getTime() + HOUR).toISOString() });
     expect(ctx.store.eventTypes('u1', ctx.matterId)).toContain('reply_sent');
@@ -309,7 +309,7 @@ describe('matterDecide', () => {
     const ctx = await withDraftCard();
     const request = { matterId: ctx.matterId, target: 'approval', id: ctx.card.id, action: 'approve', draftHash: ctx.card.draftHash };
     await expect(handleMatterDecide(CALLER, request, ctx.deps)).resolves.toMatchObject({ status: 'approved', outcome: 'sent' });
-    expect(ctx.sender.sent[1]).toMatchObject({ to: ['carlos@example.com'], cc: ['ana@example.com'], text: ctx.card.draft!.text, inReplyTo: '<CAF=abc123@mail.gmail.com>' });
+    expect(ctx.sender.sent[1]).toMatchObject({ to: ['carlos@example.com'], cc: ['ana@example.com'], text: ctx.card.draft!.text, inReplyTo: `<CAF=p-${providerSeq}@mail.gmail.com>` });
     await expect(handleMatterDecide(CALLER, request, ctx.deps)).resolves.toMatchObject({ outcome: 'sent' });
     expect(ctx.sender.sent).toHaveLength(2);
     expect(await matter(ctx)).toMatchObject({ pendingApprovals: 0 });
@@ -381,7 +381,9 @@ describe('matterTick', () => {
     await expect(runMatterTick(ctx.deps)).resolves.toMatchObject({ followUps: 1 });
     const followUp = ctx.sender.sent[1]!;
     expect(followUp).toMatchObject({ to: ['carlos@example.com'], subject: 'Re: Updated proposal', inReplyTo: ctx.sender.sent[0]!.messageId });
-    expect(followUp.text).toContain('I am following up on my email below about "Proposal from Carlos"');
+    // audit of December 3: the first email's subject (the owner read and sent it), never the matter's title
+    expect(followUp.text).toContain('I am following up on my email below about "Updated proposal"');
+    expect(followUp.text).not.toContain('Proposal from Carlos');
     expect(followUp.text).toContain('> Hello Carlos,');
     expect(await matter(ctx)).toMatchObject({ followUpsSent: 1, followUpClaim: null, lastOutboundAt: '2026-11-16T08:05:00.000Z' });
     expect(ctx.store.schedules.get(ctx.matterId)!.nextActionAt).toBe('2026-11-18T08:05:00.000Z');
@@ -421,11 +423,19 @@ describe('matterTick', () => {
   it('never sends a follow-up for a matter whose first email did not go out', async () => {
     const clock = { now: NOW };
     const ctx = makeDeps({ now: () => clock.now });
-    ctx.sender.test = true; // Postmark's test token: no firstSentAt, so no schedule at all
+    ctx.sender.test = true; // Postmark's test token: no firstSentAt, so no follow-up is ever due
     ctx.llm.queue.push(proposal({ ends_at: '2026-11-30T18:00' }));
     const draft = await handleMatterDraft(CALLER, { text: REQUEST, source: 'text', language: 'en', timeZone: 'Europe/Madrid' }, ctx.deps);
     await handleMatterConfirm(CALLER, { matterId: draft.matterId, draftHash: draft.draftHash }, ctx.deps);
-    expect(ctx.store.schedules.size).toBe(0);
+    // audit of December 3: only its end date is scheduled (before: nothing, so it stayed open for ever)
+    const endsAt = (await ctx.store.getMatter('u1', draft.matterId))!.mandate!.endsAt;
+    expect(ctx.store.schedules.get(draft.matterId)!.nextActionAt).toBe(new Date(Date.parse(endsAt)).toISOString());
+    clock.now = new Date('2026-11-20T09:05:00.000Z');
+    await expect(runMatterTick(ctx.deps)).resolves.toMatchObject({ followUps: 0, ended: 0 });
+    expect(ctx.sender.sent).toHaveLength(1);
+    clock.now = new Date('2026-11-30T17:05:00.000Z');
+    await expect(runMatterTick(ctx.deps)).resolves.toMatchObject({ ended: 1 });
+    expect(await ctx.store.getMatter('u1', draft.matterId)).toMatchObject({ status: 'done', stopReason: 'ended' });
   });
 });
 

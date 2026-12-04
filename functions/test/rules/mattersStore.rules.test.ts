@@ -8,7 +8,7 @@ import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 
 import { ACCOUNT_DELETIONS_COLLECTION } from '../../src/maintenance/core';
-import { messageIdKey, type MatterDoc, type MatterEvent, type MatterMessage } from '../../src/matters/model';
+import { inboundMessageKey, messageIdKey, type MatterDoc, type MatterEvent, type MatterMessage } from '../../src/matters/model';
 import { MatterUnreadableError, firestoreMatterStore, type MatterStore } from '../../src/matters/store';
 
 jest.mock('firebase-functions/logger', () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -151,6 +151,38 @@ describe('matters store (emulator)', () => {
     await expect(store.markInbound(marker('pm-in-2'))).resolves.toBe(false);
   });
 
+  it('audit of December 3: a waiting reply is queued when it is stored, and the same email under another provider id is stored once', async () => {
+    await store.createMatter('alice', 'm1', matter(), event('created'));
+    const reply = { ...message('<reply-9@example.com>', 'inbound'), readState: 'none' as const };
+    const same = { key: inboundMessageKey('m1', '<reply-9@example.com>'), expiresAt: '2027-12-17T09:00:00.000Z' };
+    await expect(store.addInboundMessage('alice', 'm1', reply, event('email_received'), marker('pm-in-8'), undefined, same)).resolves.toBe('stored');
+    const [stored] = (await db.collection('users/alice/matters/m1/messages').get()).docs;
+    // queued from the start: matterTick reads it when the trigger never claims it
+    expect((await db.doc(`matterReadQueue/m1_${stored!.id}`).get()).data()).toEqual({ uid: 'alice', matterId: 'm1', messageId: stored!.id, claimedAt: ISO, attempts: 0 });
+    await expect(store.addInboundMessage('alice', 'm1', reply, event('email_received'), marker('pm-in-9'), undefined, same)).resolves.toBe('duplicate');
+    expect((await db.collection('users/alice/matters/m1/messages').get()).size).toBe(1);
+    expect((await db.doc('inboundEmails/pm-in-9').get()).exists).toBe(false);
+    // a reply that is only kept (a paused matter) is not queued
+    await store.addInboundMessage('alice', 'm1', { ...message('<reply-10@example.com>', 'inbound'), readState: 'skipped' as const }, event('email_received'), marker('pm-in-10'));
+    expect((await db.collection('matterReadQueue').get()).size).toBe(1);
+  });
+
+  it('audit of December 3: a draft has a retention entry from its creation, and the purge deletes it as a whole', async () => {
+    await store.createMatter('alice', 'd1', matter({ status: 'draft' }), event('created'));
+    expect((await db.doc('matterRetention/d1').get()).data()).toEqual({ uid: 'alice', matterId: 'd1', endedAt: ISO });
+    // revised after the entry was written: it waits again from that change
+    await db.doc('users/alice/matters/d1').update({ updatedAt: '2026-12-01T09:00:00.000Z' });
+    await expect(store.purgeMatter('alice', 'd1', ISO)).resolves.toBe('not_ended');
+    expect((await db.doc('matterRetention/d1').get()).data()).toEqual({ uid: 'alice', matterId: 'd1', endedAt: '2026-12-01T09:00:00.000Z' });
+    await expect(store.purgeMatter('alice', 'd1', ISO)).resolves.toBe('draft_deleted');
+    expect((await db.doc('users/alice/matters/d1').get()).exists).toBe(false);
+    expect((await db.doc('matterRetention/d1').get()).exists).toBe(false);
+    expect((await db.doc(`matterAddresses/${TOKEN}`).get()).exists).toBe(false);
+    // a matter that runs has none
+    await store.createMatter('alice', 'm1', matter({ replyToken: 'fedcba9876543210fedcba98' }), event('created'));
+    expect((await db.doc('matterRetention/m1').get()).exists).toBe(false);
+  });
+
   it('reads a matter with a field it does not know, and reports a broken one as unreadable', async () => {
     await db.doc('users/alice/matters/m1').set({ ...matter(), addedByANewerVersion: true });
     await expect(store.getMatter('alice', 'm1')).resolves.toMatchObject({ status: 'active' });
@@ -174,7 +206,7 @@ describe('matters store (emulator)', () => {
     const card = {
       kind: 'unclear' as const, status: 'pending' as const, reason: null, quote: null, from: null, draft: null, draftHash: null, threading: null,
       guardFlags: [], sendOutcome: null, sendState: 'none' as const, sendClaimedAt: null, auto: false, sourceMessageId: messageId,
-      createdAt: ISO, updatedAt: ISO, decidedAt: null, slot: null, offers: [],
+      createdAt: ISO, updatedAt: ISO, decidedAt: null, slot: null, day: null, offers: [],
     };
     await store.updateMatter('alice', 'm1', () => ({
       result: null,

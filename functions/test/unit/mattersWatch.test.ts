@@ -596,5 +596,6 @@ function newEmail() {
     readAttempts: 0,
     readClaimedAt: null,
     readOutcome: null,
+    sentOffsetMinutes: null,
   };
 }

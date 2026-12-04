@@ -13,9 +13,13 @@
  * - A3 feedback: move_meeting reads the new time (matterMove with the words) and shows it; only "Move it"
  *   (or a spoken yes) moves the meeting. message writes the email card (matterMessage). Every email
  *   is a card the owner sends on the matter page.
+ * - Dec 3 audit: when the assistant asks something back ("Which request do you mean?", "What should
+ *   I tell them?", "Which day and time?", a question about a change), the next words are the ANSWER
+ *   to it (submit), never a fresh question or a new request. The screen with its own box is told
+ *   (onAwaiting) so its Continue sends the words here, and takes them back when a call fails.
  * Every string lives in the "matters" namespace (EN + ES). Nothing typed or said is logged.
  */
-import { useEffect, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Switch, Text, TextInput } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
@@ -47,16 +51,25 @@ export interface AskPanelProps {
   autoBrief?: boolean;
   /**
    * The simple assistant screen: a question typed in its one box. Each new id asks it here (the
-   * answer, and any yes or no it needs, show in this panel).
+   * answer, and any yes or no it needs, show in this panel); spoken: it was dictated, so the
+   * answer is said aloud. Taken once: onIncomingTaken lets the screen clear it, so a panel that
+   * mounts again never asks an old question a second time (Dec 3 audit).
    */
-  incoming?: { id: number; text: string } | null;
+  incoming?: { id: number; text: string; spoken?: boolean } | null;
+  onIncomingTaken?(id: number): void;
+  /** The panel waits for an answer to the assistant's own question (true) or no longer does. */
+  onAwaiting?(waiting: boolean): void;
+  /** A call is running (true) or finished: the screen's own buttons wait meanwhile. */
+  onBusy?(busy: boolean): void;
+  /** The briefing of a page opened from a notification started (it starts once per page). */
+  onAutoBriefed?(): void;
   /** The screen has its own box: only the answers show here. */
   hideInput?: boolean;
   /** Words that are a new request go straight to onNewMatter (drafting sends nothing: the check comes next). */
   autoNewMatter?: boolean;
   /** One assistant (client feedback): words that are not about the requests (intent other). */
   onOther?(text: string): void;
-  /** A question that could not be asked (no consent, offline, a limit): the caller takes the words back. */
+  /** A question or answer that could not be sent (offline, a limit): the error shows, and the caller takes the words back. */
   onFailed?(text: string): void;
   /** The screen's box or the chat: an action on a running request also offers "No, it is a new request". */
   offerNewRequest?: boolean;
@@ -65,7 +78,27 @@ export interface AskPanelProps {
 
 type Busy = 'ask' | 'act' | 'confirmChange' | 'move' | 'letThemKnow' | 'brief' | null;
 
-export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBrief = false, incoming = null, hideInput = false, autoNewMatter = false, onOther, onFailed, offerNewRequest = false, testID = 'matters-ask' }: AskPanelProps): ReactElement {
+/** The assistant's own question that the next words answer (a change's questions are in `change`). */
+type Pending = { kind: 'which' } | { kind: 'message'; matterId: string; title: string | null } | { kind: 'move'; matterId: string } | null;
+
+export function AskPanel({
+  matterId,
+  onChanged,
+  onNewMatter,
+  contactName,
+  autoBrief = false,
+  incoming = null,
+  onIncomingTaken,
+  onAwaiting,
+  onBusy,
+  onAutoBriefed,
+  hideInput = false,
+  autoNewMatter = false,
+  onOther,
+  onFailed,
+  offerNewRequest = false,
+  testID = 'matters-ask',
+}: AskPanelProps): ReactElement {
   const t = useT();
   const { language: appLanguage } = useLanguage();
   const language = toBaseLanguage(appLanguage); // M12: the executive assistant stays en/es
@@ -78,6 +111,7 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
   const [changeWords, setChangeWords] = useState('');
   const [move, setMove] = useState<{ matterId: string; slot: MatterSlot; free: boolean } | null>(null);
   const [letThem, setLetThem] = useState<{ matterId: string; words: string } | null>(null);
+  const [pending, setPending] = useState<Pending>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [natural, setNatural] = useState(false);
   const [spokenMode, setSpokenMode] = useState(false);
@@ -87,6 +121,27 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
   const showError = (caught: unknown): void => {
     Toast.show({ type: 'error', text1: t(matterErrorKey(toAppError(caught))) });
   };
+
+  // the screen's callbacks are new functions each render: the effects below read the latest ones
+  const callbacks = useRef({ onAwaiting, onBusy, onIncomingTaken, onAutoBriefed });
+  useEffect(() => {
+    callbacks.current = { onAwaiting, onBusy, onIncomingTaken, onAutoBriefed };
+  });
+  const waiting = (change !== null && !change.draftHash) || pending !== null;
+  useEffect(() => {
+    callbacks.current.onAwaiting?.(waiting);
+  }, [waiting]);
+  const working = busy !== null;
+  useEffect(() => {
+    callbacks.current.onBusy?.(working);
+  }, [working]);
+  useEffect(
+    () => () => {
+      callbacks.current.onAwaiting?.(false);
+      callbacks.current.onBusy?.(false);
+    },
+    [],
+  );
 
   const voice = useMatterVoice({
     language,
@@ -101,7 +156,8 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
     if (spoken) voice.speak(text, { natural, ...(matterId ? { matterId } : {}) });
   };
 
-  const ask = async (text: string, spoken: boolean): Promise<void> => {
+  /** `typed`: the owner's own last words (given back when the call fails), when `text` adds to them. */
+  const ask = async (text: string, spoken: boolean, typed: string = text): Promise<void> => {
     const words = text.trim();
     if (!words) return;
     setBusy('ask');
@@ -109,6 +165,7 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
     setChange(null);
     setMove(null);
     setLetThem(null);
+    setPending(null);
     // A5: the answer streams and the device voice starts at the first sentence (the natural voice,
     // demo only, still waits for the whole answer)
     const streaming = spoken && !natural ? voice.speakStream() : null;
@@ -138,18 +195,21 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
       if (autoNewMatter && answer.intent === 'new_matter') {
         streaming?.cancel();
         setReply(null);
-        onNewMatter?.(words);
+        // the owner's own words only (an answer to "which request?" may turn out to be a new one)
+        onNewMatter?.(typed.trim());
         return;
       }
       setReply(answer);
       setAsked(words);
+      // "Which request do you mean?": the next words name it (they are added to this question)
+      if (answer.intent === 'unclear') setPending({ kind: 'which' });
       const toSay = isActionIntent(answer.intent) ? `${answer.answer} ${t('matters:voice.sayYes')}` : answer.answer;
       if (streaming) streaming.finish(toSay);
       else say(toSay, spoken);
     } catch (caught: unknown) {
       streaming?.cancel();
-      if (onFailed) onFailed(words);
-      else showError(caught);
+      showError(caught);
+      onFailed?.(typed.trim());
     } finally {
       setLive('');
       setBusy(null);
@@ -183,24 +243,15 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
     }
   };
 
-  // opened from a briefing notification: once
+  // opened from a briefing notification: once (the page is told, so a panel that is closed and
+  // opened again does not start a second, billed briefing)
   const [autoBriefed, setAutoBriefed] = useState(false);
   useEffect(() => {
     if (!autoBrief || autoBriefed || !matterId) return;
     const start = (): void => {
       setAutoBriefed(true);
+      callbacks.current.onAutoBriefed?.();
       void brief();
-    };
-    start();
-  });
-
-  // a question from the screen's one box: once per id
-  const [incomingSeen, setIncomingSeen] = useState<number | null>(null);
-  useEffect(() => {
-    if (!incoming || incoming.id === incomingSeen) return;
-    const start = (): void => {
-      setIncomingSeen(incoming.id);
-      void ask(incoming.text, false);
     };
     start();
   });
@@ -241,10 +292,11 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
           say(`${t('matters:move.newTime', { value: formatWhen(read.slot.start, language) })}. ${t(read.free ? 'matters:move.free' : 'matters:move.busy')} ${t('matters:voice.sayYesMove')}`, spokenMode);
         } else {
           setReply({ ...reply, intent: 'status', answer: read.question ?? '' });
+          setPending({ kind: 'move', matterId: id });
           say(read.question ?? '', spokenMode);
         }
       } else if (reply.intent === 'message') {
-        await writeToThem(id, asked, reply);
+        await writeToThem(id, asked, reply.title);
       }
     } catch (caught: unknown) {
       showError(caught);
@@ -253,17 +305,57 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
     }
   };
 
-  /** A3 feedback: the owner's words become an email card (or a question back). */
-  const writeToThem = async (id: string, words: string, context: MatterAskResponse | null): Promise<void> => {
+  /** A3 feedback: the owner's words become an email card (or a question back, answered next). */
+  const writeToThem = async (id: string, words: string, title: string | null): Promise<void> => {
     const written = await matterService.message(id, words);
     if (written.id) {
       setReply(null);
+      setPending(null);
       Toast.show({ type: 'success', text1: t('matters:contact.written') });
       say(t('matters:contact.written'), spokenMode);
       onChanged();
     } else {
-      setReply({ intent: 'status', matterId: id, title: context?.title ?? null, answer: written.question ?? '' });
+      setReply({ intent: 'status', matterId: id, title, answer: written.question ?? '' });
+      setPending({ kind: 'message', matterId: id, title });
       say(written.question ?? '', spokenMode);
+    }
+  };
+
+  /** The answer to "What should I tell them?": the email card is written from it. */
+  const answerMessage = async (target: { matterId: string; title: string | null }, words: string): Promise<void> => {
+    setBusy('act');
+    try {
+      await writeToThem(target.matterId, words, target.title);
+      setQuestion('');
+    } catch (caught: unknown) {
+      showError(caught);
+      onFailed?.(words);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** The answer to "Which day and time?": the new time is read from it and shown; nothing moves yet. */
+  const answerMove = async (id: string, words: string): Promise<void> => {
+    setBusy('act');
+    try {
+      const read = await matterService.readNewTime(id, words);
+      setQuestion('');
+      if (read.slot) {
+        setReply(null);
+        setPending(null);
+        setMove({ matterId: id, slot: read.slot, free: read.free });
+        say(`${t('matters:move.newTime', { value: formatWhen(read.slot.start, language) })}. ${t(read.free ? 'matters:move.free' : 'matters:move.busy')} ${t('matters:voice.sayYesMove')}`, spokenMode);
+      } else {
+        setReply({ intent: 'status', matterId: id, title: null, answer: read.question ?? '' });
+        setPending({ kind: 'move', matterId: id });
+        say(read.question ?? '', spokenMode);
+      }
+    } catch (caught: unknown) {
+      showError(caught);
+      onFailed?.(words);
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -279,6 +371,7 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
         onChanged();
       } else if (moved.question) {
         setReply({ intent: 'status', matterId: move.matterId, title: null, answer: moved.question });
+        setPending({ kind: 'move', matterId: move.matterId });
       }
     } catch (caught: unknown) {
       showError(caught);
@@ -333,10 +426,39 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
       say(drafted.draftHash ? `${drafted.readBack} ${t('matters:voice.sayYesChange')}` : drafted.questions.join(' '), spokenMode);
     } catch (caught: unknown) {
       showError(caught);
+      onFailed?.(text.trim());
     } finally {
       setBusy(null);
     }
   };
+
+  /**
+   * The owner's next words: the answer to the assistant's own question when one is open (a change's
+   * question, "What should I tell them?", "Which day and time?", "Which request do you mean?"),
+   * else a new question. Dec 3 audit: such an answer used to be asked as a fresh question, or was
+   * drafted as a new request by the screen's box.
+   */
+  const submit = async (text: string, spoken: boolean): Promise<void> => {
+    const words = text.trim();
+    if (!words) return;
+    if (change && !change.draftHash) return answerChange(words);
+    if (pending?.kind === 'message') return answerMessage(pending, words);
+    if (pending?.kind === 'move') return answerMove(pending.matterId, words);
+    if (pending?.kind === 'which' && asked) return ask(`${asked}\n${words}`, spoken, words);
+    return ask(words, spoken);
+  };
+
+  // words from the screen's one box: once per id (an answer to the assistant's question, or a new one)
+  const [incomingSeen, setIncomingSeen] = useState<number | null>(null);
+  useEffect(() => {
+    if (!incoming || incoming.id === incomingSeen) return;
+    const start = (): void => {
+      setIncomingSeen(incoming.id);
+      callbacks.current.onIncomingTaken?.(incoming.id);
+      void submit(incoming.text, incoming.spoken === true);
+    };
+    start();
+  });
 
   /**
    * A finished dictation: a yes or no to what is on screen, else a new question. `text` is what was
@@ -371,11 +493,7 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
       else setLetThem(null);
       return;
     }
-    if (change && !change.draftHash) {
-      await answerChange(text);
-      return;
-    }
-    await ask(text, true);
+    await submit(text, true);
   };
 
   const muted = { color: colors.onSurfaceVariant };
@@ -397,7 +515,7 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
           <View style={styles.row}>
             <MGButton
               style={styles.rowButton}
-              onPress={() => void (change && !change.draftHash ? answerChange(question) : ask(question, false))}
+              onPress={() => void submit(question, false)}
               loading={busy === 'ask'}
               disabled={busy !== null || question.trim().length === 0}
               testID={`${testID}-send`}
@@ -417,7 +535,7 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
             <Text variant="bodySmall" style={muted}>
               {t('matters:voice.natural')}
             </Text>
-            <Switch value={natural} onValueChange={setNatural} testID={`${testID}-natural`} />
+            <Switch value={natural} onValueChange={setNatural} accessibilityLabel={t('matters:voice.natural')} testID={`${testID}-natural`} />
           </View>
         </>
       )}
@@ -437,6 +555,29 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
           <Text variant="bodyMedium" selectable>
             {reply.answer}
           </Text>
+          {pending ? (
+            <>
+              <Text variant="bodySmall" style={muted} testID={`${testID}-answer-hint`}>
+                {t(hideInput ? 'matters:ask.answerInBox' : 'matters:ask.answerChange')}
+              </Text>
+              <View style={styles.row}>
+                <MGButton
+                  variant="tonal"
+                  size="sm"
+                  style={styles.rowButton}
+                  onPress={() => {
+                    voice.stopSpeaking();
+                    setReply(null);
+                    setPending(null);
+                  }}
+                  disabled={busy !== null}
+                  testID={`${testID}-pending-drop`}
+                >
+                  {t('matters:ask.notNow')}
+                </MGButton>
+              </View>
+            </>
+          ) : null}
           {action ? (
             <View style={styles.row}>
               <MGButton style={styles.rowButton} onPress={() => void act()} loading={busy === 'act'} disabled={busy !== null} testID={`${testID}-yes`}>
@@ -525,9 +666,16 @@ export function AskPanel({ matterId, onChanged, onNewMatter, contactName, autoBr
               </View>
             </>
           ) : (
-            <Text variant="bodySmall" style={muted}>
-              {t('matters:ask.answerChange')}
-            </Text>
+            <>
+              <Text variant="bodySmall" style={muted} testID={`${testID}-change-hint`}>
+                {t(hideInput ? 'matters:ask.answerInBox' : 'matters:ask.answerChange')}
+              </Text>
+              <View style={styles.row}>
+                <MGButton variant="tonal" size="sm" style={styles.rowButton} onPress={() => setChange(null)} disabled={busy !== null} testID={`${testID}-change-question-drop`}>
+                  {t('matters:ask.notNow')}
+                </MGButton>
+              </View>
+            </>
           )}
         </View>
       ) : null}

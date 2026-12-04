@@ -18,7 +18,8 @@
  *   time of the booked meeting, then move it on the time the owner confirmed). Neither sends: the
  *   owner sends the card with decide.
  * - A4: matterDelete (the owner removes a matter with its emails and history) and matterUsage (the
- *   usage meter). A rate_limited error keeps the limit it names in details.limit.
+ *   usage meter). A rate_limited error keeps the limit it names in details.limit; a not_allowed
+ *   one keeps why it refused in details.why (Dec 3 audit; matterErrors.ts words it).
  * - A4 part 2: matterMailbox (the owner's Microsoft mailbox: status, connect, disconnect, and a
  *   draft sends from it or not). connectMailbox opens the server's sign-in link in the system
  *   browser (expo-web-browser, loaded lazily) and resolves once the browser comes back.
@@ -142,7 +143,7 @@ export interface MatterService {
   listOpen(): Promise<MatterOpenItem[]>;
   /** A2: one matter with its pending cards and open commitments; null when it does not exist (matterView). */
   getPage(matterId: string): Promise<MatterPage | null>;
-  /** A3: pause or resume a running matter. */
+  /** A3: pause or resume a running matter; Dec 3 audit: 'finish' marks it as done. */
   setStatus(matterId: string, action: MatterStatusAction): Promise<MatterSetStatusResponse>;
   /** A3: draft a change of a running matter (or answer its questions); answers with its read-back and hash. */
   change(matterId: string, text: string): Promise<MatterDraftResponse>;
@@ -217,7 +218,8 @@ export function mapMatterError(error: unknown): AppError {
   if (details.success) {
     return new AppError(REASON_TO_APP_CODE[details.data.reason], `matters ${details.data.reason}`, {
       cause: error,
-      details: { reason: details.data.reason, providerCode, ...(details.data.limit ? { limit: details.data.limit } : {}) },
+      // Dec 3 audit: `why` says why a not_allowed answer refused (the screens word it)
+      details: { reason: details.data.reason, providerCode, ...(details.data.limit ? { limit: details.data.limit } : {}), ...(details.data.why ? { why: details.data.why } : {}) },
     });
   }
   if (providerCode === 'functions/deadline-exceeded') {

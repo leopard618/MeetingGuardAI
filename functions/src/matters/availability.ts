@@ -10,7 +10,8 @@
  *
  * Where a meeting may go (allowedRanges):
  * - the mandate's windows; a window of whole days ("Tuesday or Wednesday") only within working
- *   hours on those days, a window with clock times exactly as given;
+ *   hours on those days (a period of 4 days or more, "next week", only on the working days), a
+ *   window with clock times exactly as given;
  * - without windows: working hours, Monday to Friday 9:00 to 18:00, in the mandate's zone;
  * - never sooner than AVAILABILITY.minLeadMinutes from now, never after the end date.
  * A time is free when no busy interval, widened by bufferMinutes on both sides, overlaps it.
@@ -45,6 +46,8 @@ export const AVAILABILITY = {
 
 const MINUTE = 60_000;
 const DAY = 86_400_000;
+/** A window of whole days this long is a period ("next week"), not days the owner named one by one. */
+const PERIOD_DAYS = 4;
 
 export interface Interval {
   start: number;
@@ -162,8 +165,13 @@ export function allowedRanges(meeting: NonNullable<Mandate['meeting']>, zone: st
     const end = Date.parse(window.end);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
     if (isWholeDayWindow(start, zone)) {
-      // "Tuesday or Wednesday": those days, within working hours (any weekday the user named)
-      for (const date of localDates(start, end - 1, zone)) {
+      // "Tuesday or Wednesday": those days, within working hours (any weekday the user named, also
+      // "Friday to Sunday"); a period of 4 days or more ("next week", the days until the end date)
+      // keeps to the working days too. Only the days inside the search bounds are walked, so a
+      // long window still works after its first month (audit of December 3)
+      const period = end - start >= PERIOD_DAYS * DAY;
+      const dates = localDates(Math.max(start, fromMs - DAY), Math.min(end - 1, toMs), zone);
+      for (const date of period ? dates.filter((d) => isWorkingDay(d, zone, hours)) : dates) {
         const day = workingHoursOf(date, zone, hours);
         out.push({ start: Math.max(day.start, start), end: Math.min(day.end, end) });
       }
@@ -191,20 +199,31 @@ function overlapsBusy(start: number, end: number, busy: readonly Interval[]): bo
  * contact gets a real choice), or, with `perDay`, up to that many a day at least
  * AVAILABILITY.spreadMinutes apart (a contact who named one day).
  */
-export function freeSlots(input: { busy: readonly Interval[]; allowed: readonly Interval[]; durationMinutes: number; zone: string; count: number; perDay?: number }): Slot[] {
+export function freeSlots(input: {
+  busy: readonly Interval[];
+  allowed: readonly Interval[];
+  durationMinutes: number;
+  zone: string;
+  count: number;
+  perDay?: number;
+  /** Clock times never offered ("Tuesday, but not at 10"): local "HH:MM" starts to leave out. */
+  notTimes?: readonly string[];
+}): Slot[] {
   const duration = input.durationMinutes * MINUTE;
   const step = AVAILABILITY.stepMinutes * MINUTE;
   const spread = AVAILABILITY.spreadMinutes * MINUTE;
   const perDay = Math.max(1, input.perDay ?? 1);
+  const notTimes = new Set(input.notTimes ?? []);
   const taken = new Map<string, number>();
   const out: Slot[] = [];
   for (const range of input.allowed) {
     let notBefore = -Infinity;
     for (let start = Math.ceil(range.start / step) * step; start + duration <= range.end; start += step) {
       if (out.length >= input.count) return out;
-      const day = toLocalDateTime(new Date(start), input.zone).date;
+      const local = toLocalDateTime(new Date(start), input.zone);
+      const day = local.date;
       if ((taken.get(day) ?? 0) >= perDay) break; // this range's day is full: the next range
-      if (start < notBefore || overlapsBusy(start, start + duration, input.busy)) continue;
+      if (start < notBefore || notTimes.has(local.time) || overlapsBusy(start, start + duration, input.busy)) continue;
       taken.set(day, (taken.get(day) ?? 0) + 1);
       out.push({ start: new Date(start).toISOString(), end: new Date(start + duration).toISOString() });
       notBefore = start + spread;
@@ -213,24 +232,37 @@ export function freeSlots(input: { busy: readonly Interval[]; allowed: readonly 
   return out.slice(0, input.count);
 }
 
-/** When the contact would like to meet (scheduling.ts readRange): some days, a part of the day, or both. */
+/** When the contact would like to meet (scheduling.ts readRange): some days, a part of the day, clock limits. */
 export interface TimeRange {
   /** Local dates (YYYY-MM-DD); null: any day. */
   dates: string[] | null;
   /** morning: until 12:00; afternoon: from 12:00; null: the whole day. */
   part: 'morning' | 'afternoon' | null;
+  /** Audit of December 3: clock limits, local "HH:MM" ("after 10", "before 3 pm", "2-4 pm"). */
+  from?: string;
+  to?: string;
 }
 
 /** The intervals a range covers (its dates, or every day from fromMs to toMs), earliest first. */
 export function rangeIntervals(range: TimeRange, zone: string, fromMs: number, toMs: number): Interval[] {
   const dates = range.dates ?? localDates(fromMs, toMs, zone);
+  const later = (a: string, b: string | undefined): string => (b !== undefined && b > a ? b : a);
   const out: Interval[] = [];
   for (const date of dates) {
-    const start = Date.parse(zonedDateTimeToUtcIso(date, range.part === 'afternoon' ? '12:00' : '00:00', zone));
-    const end = Date.parse(range.part === 'morning' ? zonedDateTimeToUtcIso(date, '12:00', zone) : zonedDateTimeToUtcIso(addDaysToLocalDate(date, 1), '00:00', zone));
+    const start = Date.parse(zonedDateTimeToUtcIso(date, later(range.part === 'afternoon' ? '12:00' : '00:00', range.from), zone));
+    const dayEnd = Date.parse(range.part === 'morning' ? zonedDateTimeToUtcIso(date, '12:00', zone) : zonedDateTimeToUtcIso(addDaysToLocalDate(date, 1), '00:00', zone));
+    // "before 3 pm": the meeting ends by then
+    const end = range.to !== undefined ? Math.min(dayEnd, Date.parse(zonedDateTimeToUtcIso(date, range.to, zone))) : dayEnd;
     if (end > start) out.push({ start, end });
   }
   return out.sort((a, b) => a.start - b.start);
+}
+
+/** Whether any of these ranges touches this local date. */
+export function hasTimeOn(ranges: readonly Interval[], date: string, zone: string): boolean {
+  const start = Date.parse(zonedDateTimeToUtcIso(date, '00:00', zone));
+  const end = Date.parse(zonedDateTimeToUtcIso(addDaysToLocalDate(date, 1), '00:00', zone));
+  return ranges.some((range) => range.start < end && range.end > start);
 }
 
 function intersect(a: readonly Interval[], b: readonly Interval[]): Interval[] {
@@ -258,12 +290,16 @@ export function offerSlots(input: {
   range: TimeRange | null;
   fromMs: number;
   toMs: number;
+  /** Clock times never offered ("Tuesday, but not at 10"). */
+  notTimes?: readonly string[];
 }): { slots: Slot[]; nearest: boolean } {
-  const base = { busy: input.busy, durationMinutes: input.durationMinutes, zone: input.zone };
+  const base = { busy: input.busy, durationMinutes: input.durationMinutes, zone: input.zone, notTimes: input.notTimes };
   const wanted = input.range ? rangeIntervals(input.range, input.zone, input.fromMs, input.toMs) : [];
   if (wanted.length === 0) return { slots: freeSlots({ ...base, allowed: input.allowed, count: input.count }), nearest: false };
-  // one named day ("Tuesday works"): a choice of times that day
-  const perDay = input.range?.dates?.length === 1 ? input.count : 1;
+  // one named day ("Tuesday works"): a choice of times that day; two days ("Tuesday or Wednesday")
+  // still get the full choice, shared between them (Dec 3: not one time a day, two in all)
+  const days = input.range?.dates?.length ?? 0;
+  const perDay = days > 0 ? Math.max(1, Math.ceil(input.count / days)) : 1;
   const inside = freeSlots({ ...base, allowed: intersect(input.allowed, wanted), count: input.count, perDay });
   if (inside.length > 0) return { slots: inside, nearest: false };
   const first = wanted[0]!.start;

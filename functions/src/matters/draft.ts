@@ -40,9 +40,12 @@ import {
   type FirstEmail,
   type ForwardedEmail,
   type Mandate,
+  type Slot,
 } from './model';
+import { proposedSlots } from './scheduling';
 import { spokenAddresses } from './spoken';
-import { QUESTIONS, formatDay, formatInstant, localDates, replySubject, senderName } from './text';
+import { QUESTIONS, formatDay, formatInstant, localDates, proposedTimeLine, replySubject, senderName } from './text';
+import { toLocalDateTime } from '../shared/time';
 
 export const PROPOSE_TOOL = 'propose_matter';
 
@@ -88,7 +91,7 @@ export const PROPOSE_MATTER_TOOL: ToolDefinition = {
               start: str('Local date and time in the user\'s time zone, YYYY-MM-DDTHH:MM, with NO UTC offset.'),
               end: str('Local date and time in the user\'s time zone, YYYY-MM-DDTHH:MM, with NO UTC offset, after start.'),
             }),
-            'Only days and hours the user explicitly said they are available; empty when they did not say. "Next week" alone is not a time range: leave it empty. One exact meeting time ("today at 6 pm") is one window from that time to that time plus duration_minutes.',
+            'Only days and hours the user explicitly said they are available; empty when they did not say. "Next week" alone is not a time range: leave it empty. One exact meeting time ("today at 6 pm") is one window from that time to that time plus duration_minutes. When the user gives an exact time AND also other days or a period the contact may choose instead ("tomorrow at 5 pm, and ask their availability next week"), add one more window for those days, from T00:00 of the first day to T23:59 of the last day.',
           ),
         },
         'The meeting the assistant may set up.',
@@ -230,7 +233,7 @@ export function buildDraftMessages(ctx: DraftContext): PromptMessage[] {
     `Call ${PROPOSE_TOOL} exactly once with your proposal.`,
     'Rules:',
     '1. Only include people the user named. Never invent or guess an email address: if it was not given, set it to null.',
-    '2. Resolve relative dates ("Friday", "next week") against now, and write every date and time in the date fields (ends_at, the meeting windows) as the user\'s local wall-clock time, YYYY-MM-DDTHH:MM, without a UTC offset (the offset is worked out for you, also across a daylight saving change). In the goal, may_ask and the email, write dates in words in that text\'s language ("today at 12:30", "Friday, November 20"), never in the YYYY-MM-DD form.',
+    '2. Resolve relative dates ("Friday", "next week") against now, and write every date and time in the date fields (ends_at, the meeting windows) as the user\'s local wall-clock time, YYYY-MM-DDTHH:MM, without a UTC offset (the offset is worked out for you, also across a daylight saving change). In the goal, may_ask and the email, write dates in words in that text\'s language ("today at 12:30", "Friday, November 20"), never in the YYYY-MM-DD form. In the email, a meeting time always names its weekday and date ("Saturday, December 5 at 5 PM"), never only "today" or "tomorrow".',
     '3. You never pay, accept a price, negotiate money, agree to anything contractual or contact anyone else. Do not put any of that in the goal, in may_ask or in the email; if the user asks for it, add a question saying you can only ask them to decide it.',
     '4. Write the first email as the user\'s AI assistant, polite and short. Do not pretend to be the user.',
     '5. Plain punctuation only: no em dashes, en dashes, ellipsis characters or curly quotes.',
@@ -455,6 +458,15 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
   if (p.meeting.needed && p.meeting.windows.length > 0 && windows.length === 0) {
     return { title, mandate: null, firstEmail: null, questions: [QUESTIONS.windowsOutside(ctx.language)] };
   }
+  // Dec 3 (Dusko's test): "tomorrow at 5 PM, and ask their availability next week" was drafted as
+  // that ONE time, so "What about next Monday?" was outside the plan and the declined time was
+  // offered again. Exact times only, while the words ask for other times too: the plan also allows
+  // the working days until its end date (a period keeps to the working days, availability.ts)
+  const exact = proposedSlots({ durationMinutes: duration, windows });
+  if (p.meeting.needed && windows.length > 0 && exact.length === windows.length && windows.length < MATTER_LIMITS.maxTimeWindows && asksOtherTimes(ctx.request)) {
+    const start = resolveLocalDateTime(`${toLocalDateTime(ctx.now, ctx.timeZone).date}T00:00`, ctx.timeZone);
+    if (start && start.getTime() < endLimit) windows.push({ start: start.toISOString(), end: new Date(endLimit).toISOString() });
+  }
 
   const candidate = {
     contacts,
@@ -477,7 +489,12 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
     subject: threadSubject ? clean(replySubject(threadSubject), MATTER_LIMITS.subjectChars) : clean(firstSubject(humanizeDates(p.first_email.subject, p.email_language), p.title), MATTER_LIMITS.subjectChars),
     // the possessive form too: the model may sign "Ana Lopez's AI assistant" on its own
     text: clean(
-      humanizeDates(stripSignature(p.first_email.text, [ctx.ownerName, senderName(ctx.ownerName, p.email_language), `${ctx.ownerName}'s AI assistant`]), p.email_language),
+      withProposedTime(
+        humanizeDates(stripSignature(p.first_email.text, [ctx.ownerName, senderName(ctx.ownerName, p.email_language), `${ctx.ownerName}'s AI assistant`]), p.email_language),
+        p.meeting.needed ? exact : [],
+        ctx.timeZone,
+        p.email_language,
+      ),
       MATTER_LIMITS.firstEmailChars,
     ),
   });
@@ -485,6 +502,43 @@ export function normalizeProposal(raw: unknown, ctx: DraftContext): DraftResult 
     return { title, mandate: null, firstEmail: null, questions: [QUESTIONS.unclear(ctx.language)] };
   }
   return { title, mandate: mandate.data, firstEmail: firstEmail.data, questions: [] };
+}
+
+/**
+ * Whether the owner's words let the contact choose another time than the exact one they name.
+ * Audit of December 3: only words that ask for alternatives count: another day or time ("or
+ * another day", "otra hora"), or the contact's availability over a period ("ask his availability
+ * next week", "su disponibilidad la próxima semana"). A week named for the deadline or for the
+ * exact time itself does not ("follow up until next week", "next week, Tuesday at 10"), and
+ * neither does a sentence that forbids it ("do not offer other times").
+ */
+const OTHER_DAY = /(?<![\p{L}])(?:(?:any |some )?other (?:days?|times?|dates?)|another (?:day|time|date)|a different (?:day|time|date)|otro d[ií]a|otros d[ií]as|otra hora|otras horas|otra fecha|otro momento)(?![\p{L}])/iu;
+const AVAILABILITY = /(?<![\p{L}])(?:availability|available|disponibilidad|disponibles?)(?![\p{L}])/iu;
+const PERIOD = /(?<![\p{L}])(?:weeks?|days|month|semanas?|d[ií]as|mes)(?![\p{L}])/iu;
+const FORBIDS = /(?<![\p{L}])(?:no|not|don't|do not|never|without|sin|ning[uú]n|ninguna|nunca|only|solo|s[oó]lo|[uú]nicamente)(?![\p{L}])/iu;
+
+export function asksOtherTimes(request: string): boolean {
+  return request.split(/[.;!?\n]+/).some((sentence) => {
+    if (FORBIDS.test(sentence)) return false;
+    return OTHER_DAY.test(sentence) || (AVAILABILITY.test(sentence) && PERIOD.test(sentence));
+  });
+}
+
+/**
+ * Dec 3 (Dusko's test): the first email names the exact time it proposes with its day and zone,
+ * written by code, so "tomorrow at 5 PM" can never mean another day or zone to the contact. The
+ * line goes before the closing ("Best,"); a text that already has it keeps it once.
+ */
+export function withProposedTime(text: string, slots: readonly Slot[], timeZone: string, language: Language): string {
+  if (slots.length === 0) return text;
+  const line = proposedTimeLine(slots, timeZone, language);
+  if (text.includes(line.slice(0, line.indexOf(':') + 1))) return text;
+  const lines = text.trimEnd().split('\n');
+  const last = (lines[lines.length - 1] ?? '').trim();
+  const closing = lines.length > 1 && last.length <= 30 && /[,!.]$/.test(last);
+  if (!closing) return `${text.trimEnd()}\n\n${line}`;
+  const body = lines.slice(0, -1).join('\n').trimEnd();
+  return `${body}\n\n${line}\n\n${last}`;
 }
 
 /** One model call; throws the LLM adapter's UpstreamError on failure. onUsage: the admin stats. */

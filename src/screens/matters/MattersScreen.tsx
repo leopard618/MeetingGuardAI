@@ -24,10 +24,17 @@
  * still shows "Send from my mailbox" while one is connected. Before first use, the consent. A
  * briefing notification opens its request (route params matterId and brief).
  * The header's back arrow closes a request or a draft first (then leaves the screen).
+ * Dec 3 audit:
+ * - the box's words go to the panel ONCE (it clears them here), so an old question is never asked
+ *   again when the list comes back; while the panel waits for an answer to the assistant's own
+ *   question, Continue sends the words there as that answer; a call that fails gives them back;
+ * - the lists read again on a server notification about a request and when the app comes back; a
+ *   read that fails keeps the last lists and says so, with Try again (never "No requests yet");
+ * - "Booked" is said only when the server booked; a refusal says why and the lists read again.
  * Every string lives in the "matters" namespace (EN + ES). Nothing typed is logged.
  */
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useCallback, useEffect, useState, type ComponentProps, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactElement } from 'react';
 import { Alert, Pressable, StyleSheet, View } from 'react-native';
 import { ActivityIndicator, Chip, IconButton, Switch, Text, TextInput } from 'react-native-paper';
 import Toast from 'react-native-toast-message';
@@ -59,10 +66,11 @@ import { AskPanel } from './AskPanel';
 import { AssistantSettings } from './AssistantSettings';
 import { MatterPage } from './MatterPage';
 import { matterErrorKey, onConsentRequired } from './matterErrors';
-import { asksAboutRequests, asksEndDate, firstName, matterLine, summarizePlan, type MatterLine } from './matterStatus';
+import { asksAboutRequests, asksEndDate, firstName, matterLine, planWhen, summarizePlan, type MatterLine, type WorkHours } from './matterStatus';
 import { typedPart } from './matterVoice';
 import { RequestLine } from './RequestLine';
 import { useAssistantOverview } from './useAssistantOverview';
+import { useMatterRefresh } from './useMatterRefresh';
 import { useMatterVoice } from './useMatterVoice';
 
 export { matterErrorKey };
@@ -158,8 +166,18 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   const [autoBrief, setAutoBrief] = useState(false);
   /** A3: the request was dictated, so the assistant answers aloud. */
   const [spoken, setSpoken] = useState(false);
-  /** A question typed in the one box, answered by the panel under it. */
-  const [incoming, setIncoming] = useState<{ id: number; text: string } | null>(null);
+  /**
+   * Words typed (or said: spoken) in the one box for the panel under it: a question, or the answer
+   * to the assistant's own question. The panel takes them once and they are cleared here.
+   */
+  const [incoming, setIncoming] = useState<{ id: number; text: string; spoken: boolean } | null>(null);
+  const incomingSeq = useRef(0);
+  /** The panel waits for an answer to the assistant's own question: Continue sends the words there. */
+  const [panelAwaiting, setPanelAwaiting] = useState(false);
+  /** The panel is calling the server: the box's buttons wait. */
+  const [panelBusy, setPanelBusy] = useState(false);
+  /** Bumped to make the open request read again (a tapped notification for that same request). */
+  const [pageRefresh, setPageRefresh] = useState(0);
   /** Check and send: the email, every detail and the change box, folded. */
   const [emailOpen, setEmailOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -171,12 +189,19 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
   const base = toBaseLanguage(language); // M12: the executive assistant stays en/es
   const muted = { color: colors.onSurfaceVariant };
   const enabled = matterService.isEnabled();
-  const overview = useAssistantOverview({ enabled, autoLoad: false });
+  // the owner's working hours and days, once the settings are loaded ("Next reminder ..." respects them)
+  const workStart = settings?.prefs.workStart;
+  const workEnd = settings?.prefs.workEnd;
+  const workDays = settings?.prefs.workDays;
+  const hours: WorkHours | null = workStart && workEnd && workDays ? { workStart, workEnd, workDays } : null;
+  const overview = useAssistantOverview({ enabled, autoLoad: false, hours });
   const openMatters = overview.open;
   const reloadOverview = overview.reload;
 
-  // every state update comes after the await (react-hooks/set-state-in-effect); the lists are a
-  // convenience, so a failed read (or the assistant off) simply shows none
+  // every state update comes after the await (react-hooks/set-state-in-effect); the meter, the
+  // mailbox and the rest are a convenience, so a failed read (or the assistant off) simply shows
+  // none. The open and finished lists keep their last content when a read fails (the overview's
+  // `failed` then shows "could not load" with Try again)
   const loadOpen = useCallback(async (): Promise<void> => {
     const [, meter, box, watching, prefs, today, ended] = await Promise.all([
       reloadOverview(),
@@ -195,14 +220,15 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       Promise.resolve()
         .then(() => matterService.digest(base, getDeviceTimeZone()))
         .catch(() => null),
-      listFinishedMatters().catch((): MatterRecord[] => []),
+      listFinishedMatters().catch((): null => null),
     ]);
     setUsage(meter);
     setMailbox(box);
     setWatch(watching);
-    setSettings(prefs);
+    // the settings hold the consent: a failed refresh must not drop them (and show nothing)
+    setSettings((current) => prefs ?? current);
     setDigest(today);
-    setFinished(ended);
+    if (ended) setFinished(ended);
     setLoaded(true);
     if (today) {
       void rememberDigest(today);
@@ -229,6 +255,10 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       setOpenMatterId(routeMatterId);
       setAutoBrief(routeBrief);
       setOtherTime(routeOtherTime);
+      // Dec 3 audit: a tapped notification for the request that is already open reads it again
+      // (the same id does not mount the page anew)
+      setPageRefresh((count) => count + 1);
+      setIncoming(null);
       navigation?.setParams?.({ matterId: undefined, brief: undefined, otherTime: undefined });
     };
     open();
@@ -281,22 +311,27 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     const words = text.trim();
     if (!words) return;
     const contacts = (openMatters ?? []).flatMap((item) => item.contacts ?? []);
-    if ((openMatters ?? []).length > 0 && asksAboutRequests(words, contacts)) {
-      setIncoming((before) => ({ id: (before?.id ?? 0) + 1, text: words }));
+    // Dec 3 audit: while the panel waits for an answer to the assistant's own question ("Which
+    // request do you mean?", a question about a change), the words are that answer, never a new
+    // request; a dictated question is answered aloud
+    if ((openMatters ?? []).length > 0 && (panelAwaiting || asksAboutRequests(words, contacts))) {
+      incomingSeq.current += 1;
+      setIncoming({ id: incomingSeq.current, text: words, spoken: source === 'voice' });
       setRequest('');
       return;
     }
     void prepare(words, source);
   };
 
-  const sendAnswer = (text: string = answer): Promise<void> =>
+  /** aloud: the answer was dictated (`spoken` is not set yet in the same turn as the dictation). */
+  const sendAnswer = (text: string = answer, aloud: boolean = spoken): Promise<void> =>
     run('answer', async () => {
       if (!draft) return;
       const next = await matterService.revise(draft.matterId, text);
       setDraft(next);
       setAnswer('');
       setEditOpen(false);
-      sayDraft(next, spoken);
+      sayDraft(next, aloud);
     });
 
   const sendFromMailbox = (on: boolean): Promise<void> =>
@@ -366,7 +401,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       return;
     }
     setAnswer(text);
-    if (autoSend) void sendAnswer(text);
+    if (autoSend) void sendAnswer(text, true);
   };
 
   const voice = useMatterVoice({
@@ -406,6 +441,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     setAnswer('');
     setSpoken(false);
     setEditOpen(false);
+    setIncoming(null);
     void loadOpen();
     // voice is a new object each render; stopping it is all this needs
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -416,26 +452,46 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
     setOtherTime(null);
     setAutoBrief(false);
     setPageMenu(false);
+    setIncoming(null);
     void loadOpen();
   }, [loadOpen]);
 
-  const openOtherTime = (line: MatterLine): void => {
-    setOtherTime(line.book?.id ?? null);
-    setOpenMatterId(line.matterId);
+  /** A request opened from the lists: the box's question (if any) is done with. */
+  const openMatter = (matterId: string): void => {
+    setIncoming(null);
+    setOpenMatterId(matterId);
   };
 
-  const book = (line: MatterLine): Promise<void> =>
-    run('book', async () => {
-      if (!line.book) return;
-      setBooking(line.matterId);
-      try {
-        await matterService.decide({ matterId: line.matterId, target: 'approval', id: line.book.id, action: 'approve' });
-        Toast.show({ type: 'success', text1: t('matters:simple.booked') });
-        await loadOpen();
-      } finally {
-        setBooking(null);
-      }
-    });
+  const openOtherTime = (line: MatterLine): void => {
+    setOtherTime(line.book?.id ?? null);
+    openMatter(line.matterId);
+  };
+
+  const book = async (line: MatterLine): Promise<void> => {
+    if (!line.book) return;
+    setBusy('book');
+    setBooking(line.matterId);
+    try {
+      const result = await matterService.decide({ matterId: line.matterId, target: 'approval', id: line.book.id, action: 'approve' });
+      // Dec 3 audit: "Booked" only when the server booked it (a card decided elsewhere answers its
+      // own status; a time that cannot be booked is an error that says why)
+      if (result.status === 'approved') Toast.show({ type: 'success', text1: t('matters:simple.booked') });
+    } catch (caught: unknown) {
+      Toast.show({ type: 'error', text1: t(matterErrorKey(toAppError(caught))) });
+    } finally {
+      // also after a refusal: a time that can no longer be booked must not keep its button
+      await loadOpen();
+      setBooking(null);
+      setBusy(null);
+    }
+  };
+
+  // Dec 3 audit: a reply that arrived (a server notification about a request) or coming back to
+  // the app reads the lists again; an open request reads itself (MatterPage), a draft is left alone
+  const listsShown = view === 'main' && openMatterId === null && draft === null && done === null;
+  useMatterRefresh(() => {
+    if (listsShown) void loadOpen();
+  }, enabled);
 
   // the header: the three dots on a request (the settings gear sits in the box on the main screen)
   const inner = openMatterId !== null || draft !== null || done !== null;
@@ -526,6 +582,8 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
           onMenuClose={() => setPageMenu(false)}
           onOpenMeeting={navigation?.navigate ? (meetingId) => navigation.navigate?.('MeetingDetails', { meetingId }) : undefined}
           otherTimeCard={otherTime}
+          hours={hours}
+          refreshToken={pageRefresh}
         />
       </ScreenBody>
     );
@@ -582,9 +640,14 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             variant="tonal"
             onPress={() => {
               const id = draft.matterId;
+              // Dec 3 audit: the sent words leave the box (Back from the request showed them again)
+              voice.stopSpeaking();
               setDraft(null);
               setDone(null);
-              setOpenMatterId(id);
+              setRequest('');
+              setAnswer('');
+              setSpoken(false);
+              openMatter(id);
             }}
             disabled={busy !== null}
             testID="matters-done-open"
@@ -609,8 +672,16 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       <>
         {digest ? (
           <Section title={t('matters:simple.settings.today')} testID="matters-digest">
-            <MGButton variant="tonal" size="sm" icon="volume-high" style={styles.alignStart} onPress={() => voice.speak(digest.spoken)} testID="matters-digest-read">
-              {t('matters:digest.read')}
+            {/* Dec 3 audit: the same button stops the reading */}
+            <MGButton
+              variant="tonal"
+              size="sm"
+              icon={voice.speaking ? 'volume-off' : 'volume-high'}
+              style={styles.alignStart}
+              onPress={() => (voice.speaking ? voice.stopSpeaking() : voice.speak(digest.spoken))}
+              testID="matters-digest-read"
+            >
+              {t(voice.speaking ? 'matters:voice.stop' : 'matters:digest.read')}
             </MGButton>
             {DIGEST_PARTS.map(({ key, icon }) =>
               digest.sections[key].length > 0 ? (
@@ -633,7 +704,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
                               trailing: 'chevron' as const,
                               onPress: () => {
                                 setView('main');
-                                setOpenMatterId(item.matterId);
+                                if (item.matterId) openMatter(item.matterId);
                               },
                               accessibilityRole: 'button' as const,
                             }
@@ -663,29 +734,31 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             {watch.items.length > 0 ? (
               <ListGroup>
                 {watch.items.map((item) => (
-                  <ListRow
-                    key={item.watchId}
-                    icon="email-arrow-right-outline"
-                    title={t('matters:watch.itemTitle', {
-                      from: item.fromName ?? item.fromEmail ?? t('matters:watch.unknownSender'),
-                      subject: item.subject || t('matters:watch.noSubject'),
-                    })}
-                    supporting={item.drafted ? t('matters:watch.drafted') : item.preview || undefined}
-                    trailing={
-                      <IconButton
-                        icon="close"
-                        size={20}
-                        onPress={() => dismissWatch(item)}
-                        disabled={busy !== null}
-                        accessibilityLabel={t('matters:watch.dismiss')}
-                        testID={`matters-watch-dismiss-${item.watchId}`}
-                      />
-                    }
-                    onPress={() => void openWatch(item)}
-                    disabled={busy !== null || !watch.available}
-                    accessibilityRole="button"
-                    testID={`matters-watch-${item.watchId}`}
-                  />
+                  // Dec 3 audit: "Remove" beside the row, not inside it (a button inside an
+                  // accessible button cannot be reached with a screen reader on iOS)
+                  <View key={item.watchId} style={styles.watchRow}>
+                    <ListRow
+                      icon="email-arrow-right-outline"
+                      title={t('matters:watch.itemTitle', {
+                        from: item.fromName ?? item.fromEmail ?? t('matters:watch.unknownSender'),
+                        subject: item.subject || t('matters:watch.noSubject'),
+                      })}
+                      supporting={item.drafted ? t('matters:watch.drafted') : item.preview || undefined}
+                      onPress={() => void openWatch(item)}
+                      disabled={busy !== null || !watch.available}
+                      accessibilityRole="button"
+                      style={styles.grow}
+                      testID={`matters-watch-${item.watchId}`}
+                    />
+                    <IconButton
+                      icon="close"
+                      size={20}
+                      onPress={() => dismissWatch(item)}
+                      disabled={busy !== null}
+                      accessibilityLabel={t('matters:watch.dismiss')}
+                      testID={`matters-watch-dismiss-${item.watchId}`}
+                    />
+                  </View>
                 ))}
               </ListGroup>
             ) : null}
@@ -737,9 +810,23 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
               {t('matters:simple.box.title')}
             </Text>
             {settings ? (
-              <IconButton icon="cog-outline" mode="contained-tonal" size={20} onPress={() => setView('settings')} accessibilityLabel={t('matters:home.settings')} testID="matters-settings-open" />
+              <IconButton
+                icon="cog-outline"
+                mode="contained-tonal"
+                size={20}
+                onPress={() => {
+                  setIncoming(null);
+                  setView('settings');
+                }}
+                accessibilityLabel={t('matters:home.settings')}
+                testID="matters-settings-open"
+              />
             ) : null}
           </View>
+          {/* Dec 3 audit: a read that failed is not "no requests": the last lists stay, with Try again */}
+          {overview.failed ? (
+            <Banner tone="warning" text={t('matters:simple.lists.loadFailed')} action={{ label: t('matters:result.retry'), onPress: () => void loadOpen() }} actionPlacement="below" testID="matters-load-failed" />
+          ) : null}
           {usage?.today.capReached ? <Banner tone="warning" text={t('matters:usage.capReached')} testID="matters-usage-cap" /> : null}
           <TextInput
             mode="outlined"
@@ -749,7 +836,9 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             value={request}
             onChangeText={setRequest}
             multiline
-            numberOfLines={3}
+            // Dec 3: the same space above and below the text, and the cursor clear of the border
+            // (numberOfLines kept an empty third line under the two-line hint)
+            contentStyle={styles.requestText}
             maxLength={2000}
             testID="matters-request"
           />
@@ -763,7 +852,8 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
               accessibilityLabel={t(voice.listening ? 'matters:simple.box.stop' : 'matters:simple.box.speak')}
               testID="matters-mic"
             />
-            <MGButton icon="send" style={styles.grow} onPress={() => go()} loading={busy === 'prepare'} disabled={busy !== null || request.trim().length === 0} testID="matters-prepare">
+            {/* not while the panel under the box is asking: two answers would write into the same text */}
+            <MGButton icon="send" style={styles.grow} onPress={() => go()} loading={busy === 'prepare'} disabled={busy !== null || panelBusy || request.trim().length === 0} testID="matters-prepare">
               {t('matters:simple.box.go')}
             </MGButton>
             {voice.speaking ? (
@@ -777,7 +867,14 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
               </Chip>
             ))}
             {replyName ? (
-              <Chip icon="magnify" mode="outlined" compact onPress={() => go(t('matters:simple.chips.didReply', { name: replyName }), 'text')} testID="matters-example-did-reply">
+              <Chip
+                icon="magnify"
+                mode="outlined"
+                compact
+                onPress={() => go(t('matters:simple.chips.didReply', { name: replyName }), 'text')}
+                disabled={busy !== null || panelBusy}
+                testID="matters-example-did-reply"
+              >
                 {t('matters:simple.chips.didReply', { name: replyName })}
               </Chip>
             ) : null}
@@ -788,6 +885,11 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
               autoNewMatter
               offerNewRequest
               incoming={incoming}
+              onIncomingTaken={(id) => setIncoming((current) => (current?.id === id ? null : current))}
+              onAwaiting={setPanelAwaiting}
+              onBusy={setPanelBusy}
+              // a question that could not be sent comes back to the box (the panel shows the error)
+              onFailed={(text) => setRequest((current) => (current.trim() ? current : text))}
               onOther={(text) => navigation?.navigate?.('AIChat', { prefill: text })}
               onChanged={() => void loadOpen()}
               onNewMatter={(text) => {
@@ -806,7 +908,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             </Text>
             <Card style={styles.listCard}>
               {needs.map((line, index) => (
-                <RequestLine key={line.matterId} line={line} onOpen={setOpenMatterId} onBook={(target) => void book(target)} onOther={openOtherTime} busy={booking === line.matterId} divider={index > 0} testID={`matters-open-${line.matterId}`} />
+                <RequestLine key={line.matterId} line={line} onOpen={openMatter} onBook={(target) => void book(target)} onOther={openOtherTime} busy={booking === line.matterId} divider={index > 0} testID={`matters-open-${line.matterId}`} />
               ))}
             </Card>
           </View>
@@ -819,13 +921,13 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             </Text>
             <Card style={styles.listCard}>
               {progress.map((line, index) => (
-                <RequestLine key={line.matterId} line={line} onOpen={setOpenMatterId} onBook={(target) => void book(target)} onOther={openOtherTime} busy={booking === line.matterId} divider={index > 0} testID={`matters-open-${line.matterId}`} />
+                <RequestLine key={line.matterId} line={line} onOpen={openMatter} onBook={(target) => void book(target)} onOther={openOtherTime} busy={booking === line.matterId} divider={index > 0} testID={`matters-open-${line.matterId}`} />
               ))}
             </Card>
           </View>
         ) : null}
 
-        {finishedAll.length === 0 && needs.length === 0 && progress.length === 0 ? (
+        {finishedAll.length === 0 && needs.length === 0 && progress.length === 0 && !overview.failed ? (
           <Text variant="bodyMedium" style={[styles.empty, muted]} testID="matters-empty">
             {t('matters:simple.lists.empty')}
           </Text>
@@ -848,7 +950,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             {finishedOpen ? (
               <Card style={styles.listCard}>
                 {finishedAll.map((line, index) => (
-                  <RequestLine key={line.matterId} line={line} onOpen={setOpenMatterId} divider={index > 0} testID={`matters-finished-${line.matterId}`} />
+                  <RequestLine key={line.matterId} line={line} onOpen={openMatter} divider={index > 0} testID={`matters-finished-${line.matterId}`} />
                 ))}
               </Card>
             ) : null}
@@ -971,9 +1073,10 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       </View>
     </View>
   );
-  const meetingValue = plan?.meeting
-    ? [plan.meeting.when ?? t('matters:simple.check.meetingAny'), plan.meeting.minutes ? t('matters:simple.check.minutes', { count: plan.meeting.minutes }) : null].filter(Boolean).join(' · ')
-    : null;
+  // Dec 3 audit: an exact time plus wider days reads "the time, or another free time until <end>"
+  const when = plan?.meeting?.when ? planWhen(plan.meeting.when) : null;
+  const meetingWhen = when ? (when.until ? t('matters:simple.check.meetingOr', { times: when.times, until: when.until }) : when.times) : t('matters:simple.check.meetingAny');
+  const meetingValue = plan?.meeting ? [meetingWhen, plan.meeting.minutes ? t('matters:simple.check.minutes', { count: plan.meeting.minutes }) : null].filter(Boolean).join(' · ') : null;
   const followValue =
     followUp === 'none'
       ? t('matters:simple.check.noReminders')
@@ -1019,7 +1122,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
             icon="microsoft-outlook"
             title={t('matters:mailbox.sendFromMine')}
             supporting={draft.sendFrom === 'mailbox' ? (mailbox.address ?? '') : t('matters:mailbox.sendFromAssistant')}
-            trailing={<Switch value={draft.sendFrom === 'mailbox'} onValueChange={(on) => void sendFromMailbox(on)} disabled={busy !== null} testID="matters-send-from" />}
+            trailing={<Switch value={draft.sendFrom === 'mailbox'} onValueChange={(on) => void sendFromMailbox(on)} disabled={busy !== null} accessibilityLabel={t('matters:mailbox.sendFromMine')} testID="matters-send-from" />}
             testID="matters-send-from-row"
           />
         ) : null}
@@ -1091,7 +1194,13 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
       </View>
       {editOpen ? <View style={styles.change}>{answerBox(t('matters:change.label'), t('matters:change.send'), 'matters-change', false)}</View> : null}
 
-      <Pressable onPress={() => setDetailsOpen((open) => !open)} style={({ pressed }) => [styles.detailsLink, pressed && styles.pressed]} accessibilityRole="button" testID="matters-details-toggle">
+      <Pressable
+        onPress={() => setDetailsOpen((open) => !open)}
+        style={({ pressed }) => [styles.detailsLink, pressed && styles.pressed]}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: detailsOpen }}
+        testID="matters-details-toggle"
+      >
         <Text variant="labelMedium" style={muted}>
           {t(detailsOpen ? 'matters:simple.check.hideDetails' : 'matters:simple.check.details')}
         </Text>
@@ -1106,6 +1215,7 @@ export function MattersScreen({ route, navigation }: MattersScreenProps = {}): R
 }
 
 const styles = StyleSheet.create({
+  requestText: { paddingTop: 14, paddingBottom: 14 },
   explainer: { marginBottom: spacing.lg },
   title: { marginBottom: spacing.md },
   titleRow: { flexDirection: 'row', alignItems: 'center', columnGap: spacing.xs, marginBottom: spacing.xs },
@@ -1138,7 +1248,8 @@ const styles = StyleSheet.create({
   safety: { flexDirection: 'row', alignItems: 'flex-start', columnGap: spacing.sm, marginBottom: spacing.lg },
   sendContent: { paddingVertical: spacing.xs },
   links: { flexDirection: 'row', justifyContent: 'center', columnGap: spacing.md, marginTop: spacing.sm },
-  detailsLink: { alignSelf: 'center', paddingVertical: spacing.sm },
+  detailsLink: { alignSelf: 'center', justifyContent: 'center', minHeight: 44, paddingVertical: spacing.sm, paddingHorizontal: spacing.md },
+  watchRow: { flexDirection: 'row', alignItems: 'center' },
   details: { marginBottom: spacing.lg },
   sentBox: { borderRadius: radii.xl, padding: spacing.xl, rowGap: spacing.sm, alignItems: 'flex-start', marginBottom: spacing.md },
 });

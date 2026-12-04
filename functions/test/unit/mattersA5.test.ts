@@ -483,6 +483,34 @@ describe('A5 review: follow-ups in the owner\'s hours, settings for the open mat
     await runMatterTick(ctx.deps);
     expect(ctx.prefs.records.get('u1')!.summaryNextAt).toBe(nextSummaryAt('08:00', ZONE, ctx.clock.now));
   });
+
+  it('audit of December 3: a summary whose send timed out is not sent again (it may have gone out)', async () => {
+    const ctx = setup();
+    await active(ctx, { copy_owner: 'daily_summary' });
+    const due = ctx.prefs.records.get('u1')!.summaryNextAt!;
+    ctx.sender.failWith = new EmailSendError('timeout', null);
+    ctx.clock.now = new Date(Date.parse(due) + 60_000);
+    const attempts = ctx.sender.attempts;
+    await runMatterTick(ctx.deps);
+    expect(ctx.sender.attempts).toBe(attempts + 1);
+    expect(ctx.prefs.records.get('u1')!.summaryNextAt).toBe(nextSummaryAt('08:00', ZONE, ctx.clock.now));
+    ctx.clock.now = new Date(Date.parse(due) + 16 * 60_000);
+    await runMatterTick(ctx.deps);
+    expect(ctx.sender.attempts).toBe(attempts + 1);
+  });
+
+  it('audit of December 3: an account taken off the tester list gets no summary', async () => {
+    let allowed = true;
+    const ctx = setup({ allowed: () => allowed });
+    await active(ctx, { copy_owner: 'daily_summary' });
+    const due = ctx.prefs.records.get('u1')!.summaryNextAt!;
+    allowed = false;
+    ctx.clock.now = new Date(Date.parse(due) + 60_000);
+    const sent = ctx.sender.sent.length;
+    await expect(runMatterTick(ctx.deps)).resolves.toMatchObject({ summaries: 0 });
+    expect(ctx.sender.sent).toHaveLength(sent);
+    expect(ctx.prefs.records.get('u1')!.summaryNextAt).toBe(nextSummaryAt('08:00', ZONE, ctx.clock.now));
+  });
 });
 
 describe('A5 full check', () => {

@@ -6,6 +6,7 @@
  * punctuation only (CONTRIBUTING: no em or en dashes, ellipsis characters or curly quotes).
  */
 import type { Language } from '../shared/aiContract';
+import { zonedDateTimeToUtcIso } from '../shared/time';
 import type { Mandate, MatterDoc, SchedulingMode, Slot } from './model';
 
 const LOCALES: Readonly<Record<Language, string>> = { en: 'en-US', es: 'es-ES' };
@@ -73,6 +74,14 @@ const ES_CITIES: Readonly<Record<string, string>> = {
   Zurich: 'Zúrich',
   Canary: 'Canarias',
   Tokyo: 'Tokio',
+  Dubai: 'Dubái',
+  Moscow: 'Moscú',
+  Athens: 'Atenas',
+  Warsaw: 'Varsovia',
+  Vienna: 'Viena',
+  Copenhagen: 'Copenhague',
+  Stockholm: 'Estocolmo',
+  Bogota: 'Bogotá',
 };
 
 /**
@@ -340,12 +349,21 @@ export function quoteBelow(text: string, maxChars = 2000): string {
 /**
  * The follow-up: a FIXED template, never written by the model, so no reply text can steer it. The
  * earlier email is quoted under it. The closing line has no name: the code signs it (email.ts).
+ * `subject`: the subject of the first email, which the owner read and sent (audit of December 3:
+ * before, it quoted the matter's title, which the model writes in the owner's language and nobody
+ * confirmed as email text). Without one the sentence names no topic.
  */
-export function followUpText(title: string, language: Language): string {
-  const topic = title.trim();
+export function followUpText(subject: string | null, language: Language): string {
+  const topic = (subject ?? '')
+    .replace(/^\s*(?:(?:re|rv|fw|fwd)\s*:\s*)+/i, '')
+    .replace(/"/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
+  const about = topic ? (language === 'es' ? ` sobre "${topic}"` : ` about "${topic}"`) : '';
   return language === 'es'
-    ? `Hola de nuevo,\n\nLe escribo para hacer seguimiento de mi correo de abajo sobre "${topic}". ¿Podría echarle un vistazo cuando tenga un momento?\n\nSaludos,`
-    : `Hello again,\n\nI am following up on my email below about "${topic}". Could you have a look when you have a moment?\n\nBest,`;
+    ? `Hola de nuevo,\n\nLe escribo para hacer seguimiento de mi correo de abajo${about}. ¿Podría echarle un vistazo cuando tenga un momento?\n\nSaludos,`
+    : `Hello again,\n\nI am following up on my email below${about}. Could you have a look when you have a moment?\n\nBest,`;
 }
 
 /** The description of a task accepted from a matter: where it came from (never the email text). */
@@ -390,38 +408,72 @@ export function offerTimesText(input: {
   language: Language;
   /** The contact asked for a time with no free time: these are the nearest ones. */
   nearest?: boolean;
+  /** Dec 3: they asked for a day off (not a working day); `day` names it when it was one day (YYYY-MM-DD). */
+  closed?: { day: string | null } | null;
+  /** Audit of December 3: the time they agreed to has already passed (a late yes). */
+  passed?: boolean;
 }): string {
   const name = greetingName(input.contactName);
   const owner = safeDisplayName(input.ownerName);
-  const lines = input.slots.map((slot, i) => `${i + 1}. ${formatSlotStart(slot, input.timeZone, input.language)}`).join(String.fromCharCode(10));
+  // "sáb, 5 dic" / "Sat, Dec 5": noon of that day in the zone, so the date never shifts
+  const closedOn = input.closed?.day ? formatDay(zonedDateTimeToUtcIso(input.closed.day, '12:00', input.timeZone), input.timeZone, input.language) : null;
+  // Dec 3: one time is one line without a number, and the words say "this time", not "these times"
+  const one = input.slots.length === 1;
+  const lines = one
+    ? formatSlotStart(input.slots[0]!, input.timeZone, input.language)
+    : input.slots.map((slot, i) => `${i + 1}. ${formatSlotStart(slot, input.timeZone, input.language)}`).join(String.fromCharCode(10));
   if (input.language === 'es') {
     const meeting = `una reunión de ${input.durationMinutes} minutos (hora de ${zoneLabel(input.timeZone, 'es')})`;
-    const intro = input.nearest
-      ? `Gracias. ${owner ? `${owner} no tiene` : 'No hay'} horas libres en ese momento, así que estas son las más cercanas para ${meeting}:`
-      : `Gracias. Estas horas le vienen bien${owner ? ` a ${owner}` : ''} para ${meeting}:`;
+    const intro = input.passed
+      ? `Gracias. Esa hora ya ha pasado, así que ${one ? 'esta es la hora libre más cercana' : 'estas son las horas libres más cercanas'} para ${meeting}:`
+      : input.closed
+      ? `Gracias. ${owner ? `${owner} no tiene` : 'No hay'} reuniones ${closedOn ? `el ${closedOn}` : 'esos días'}, así que ${one ? 'esta es la hora libre más cercana' : 'estas son las horas libres más cercanas'} para ${meeting}:`
+      : input.nearest
+      ? `Gracias. ${owner ? `${owner} no tiene` : 'No hay'} horas libres en ese momento, así que ${one ? 'esta es la más cercana' : 'estas son las más cercanas'} para ${meeting}:`
+      : one
+        ? `Gracias. Esta hora le viene bien${owner ? ` a ${owner}` : ''} para ${meeting}:`
+        : `Gracias. Estas horas le vienen bien${owner ? ` a ${owner}` : ''} para ${meeting}:`;
+    const ask = one ? '¿Le va bien? Si no, dígame una hora que sí.' : '¿Cuál le va mejor? Si ninguna le encaja, dígame una hora que sí.';
     return `Hola${name ? ` ${name}` : ''},
 
 ${intro}
 
 ${lines}
 
-¿Cuál le va mejor? Si ninguna le encaja, dígame una hora que sí.
+${ask}
 
 Saludos,`;
   }
   const meeting = `a ${input.durationMinutes} minute meeting (${zoneLabel(input.timeZone, 'en')} time)`;
-  const intro = input.nearest
-    ? `Thank you. ${owner ? `${owner} has` : 'There is'} no free time then, so these are the nearest free times for ${meeting}:`
-    : `Thank you. These times work${owner ? ` for ${owner}` : ''} for ${meeting}:`;
+  const intro = input.passed
+    ? `Thank you. That time has already passed, so ${one ? 'this is the nearest free time' : 'these are the nearest free times'} for ${meeting}:`
+    : input.closed
+    ? `Thank you. ${owner ? `${owner} does not have` : 'There are no'} meetings ${closedOn ? `on ${closedOn}` : 'on those days'}, so ${one ? 'this is the nearest free time' : 'these are the nearest free times'} for ${meeting}:`
+    : input.nearest
+    ? `Thank you. ${owner ? `${owner} has` : 'There is'} no free time then, so ${one ? 'this is the nearest free time' : 'these are the nearest free times'} for ${meeting}:`
+    : one
+      ? `Thank you. This time works${owner ? ` for ${owner}` : ''} for ${meeting}:`
+      : `Thank you. These times work${owner ? ` for ${owner}` : ''} for ${meeting}:`;
+  const ask = one ? 'Does it suit you? If not, tell me a time that does.' : 'Which one suits you best? If none of them works, tell me a time that does.';
   return `Hello${name ? ` ${name}` : ''},
 
 ${intro}
 
 ${lines}
 
-Which one suits you best? If none of them works, tell me a time that does.
+${ask}
 
 Best,`;
+}
+
+/**
+ * Dec 3 (Dusko's test): the exact time(s) a first email proposes, with the day and the zone, written
+ * by code: "tomorrow at 5 PM" alone hides which day and zone the assistant means.
+ */
+export function proposedTimeLine(slots: readonly Slot[], timeZone: string, language: Language): string {
+  const when = slots.map((slot) => formatSlot(slot, timeZone, language)).join('; ');
+  if (language === 'es') return `${slots.length === 1 ? 'Hora propuesta' : 'Horas propuestas'}: ${when} (hora de ${zoneLabel(timeZone, 'es')}).`;
+  return `${slots.length === 1 ? 'Proposed time' : 'Proposed times'}: ${when} (${zoneLabel(timeZone, 'en')} time).`;
 }
 
 /**
@@ -475,6 +527,30 @@ Saludos,`;
   return `Hello${name ? ` ${name}` : ''},
 
 A change${owner ? ` from ${owner}` : ''}: the meeting is now ${when} (${zoneLabel(input.timeZone, 'en')} time), instead of ${before}. Does the new time work for you?
+
+Best,`;
+}
+
+/**
+ * Audit of December 3: the email after the owner approved a new time the CONTACT asked for (a
+ * booked_change card): it confirms the move. A fixed template filled by code; it goes out at once,
+ * because the owner has just decided.
+ */
+export function movedConfirmText(input: { contactName: string; ownerName: string; from: Slot; to: Slot; timeZone: string; language: Language }): string {
+  const name = greetingName(input.contactName);
+  const owner = safeDisplayName(input.ownerName);
+  const when = formatSlot(input.to, input.timeZone, input.language);
+  const before = formatSlot(input.from, input.timeZone, input.language);
+  if (input.language === 'es') {
+    return `Hola${name ? ` ${name}` : ''},
+
+Gracias. La reunión se ha cambiado: ahora es ${when} (hora de ${zoneLabel(input.timeZone, 'es')}), en lugar de ${before}.${owner ? ` ${owner} ya la tiene en su agenda.` : ''}
+
+Saludos,`;
+  }
+  return `Hello${name ? ` ${name}` : ''},
+
+Thank you. The meeting is moved: it is now ${when} (${zoneLabel(input.timeZone, 'en')} time), instead of ${before}.${owner ? ` ${owner} has it in the calendar.` : ''}
 
 Best,`;
 }

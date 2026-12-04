@@ -157,7 +157,9 @@ export interface MatterStore {
   /**
    * The matter, its first event and its reply address (matterAddresses/{token}), in one
    * transaction that first checks accountDeletions/{uid}: false (nothing written) when the account
-   * is being deleted, so a draft racing a deletion never outlives it.
+   * is being deleted, so a draft racing a deletion never outlives it. A draft also gets a
+   * retention entry from its creation (audit of December 3): one that is never confirmed or
+   * cancelled is deleted by the purge instead of staying for ever.
    */
   createMatter(uid: string, matterId: string, doc: MatterDoc, event: MatterEvent): Promise<boolean>;
   /** The matter, or null when missing; throws MatterUnreadableError when it does not parse. */
@@ -175,6 +177,12 @@ export interface MatterStore {
    * 'duplicate' when the marker exists (this provider id was stored before): nothing is written.
    * When the batch fails for any other reason nothing is written either, so the provider's retry
    * is processed normally (there is no claim to release).
+   * Audit of December 3:
+   * - a message that waits for the model read (readState 'none') gets its read queue entry in the
+   *   same batch, so matterTick reads it when the trigger never runs or stops before its claim;
+   * - `sameEmail` (its key: inboundMessageKey): a second marker, so the same email (its own
+   *   Message-ID) delivered again under a new provider id is a 'duplicate' too, never read and
+   *   answered twice. It is kept longer than the provider's marker (its own expiresAt).
    */
   addInboundMessage(
     uid: string,
@@ -183,6 +191,7 @@ export interface MatterStore {
     event: MatterEvent,
     marker: InboundMarker,
     patch?: Partial<MatterDoc>,
+    sameEmail?: { key: string; expiresAt: string } | null,
   ): Promise<'stored' | 'duplicate'>;
   /** The dedupe marker alone, for mail that is not stored (unmatched); false = seen before. */
   markInbound(marker: InboundMarker): Promise<boolean>;
@@ -203,7 +212,12 @@ export interface MatterStore {
    */
   claimRead(uid: string, matterId: string, messageId: string, input: { nowIso: string; retry: boolean; staleBeforeIso: string; maxAttempts: number }): Promise<ReadClaim>;
   /** Pending reply_draft cards become expired (a newer email arrived); resolves how many. */
-  expireReplyDrafts(uid: string, matterId: string, nowIso: string): Promise<number>;
+  /**
+   * Marks the pending cards that `match` picks as expired (they leave the page) and lowers the
+   * matter's count, in one transaction; answers how many. Audit of December 3: which cards a newer
+   * reply, a booking or the end of the matter puts out of date is the caller's rule.
+   */
+  expireCards(uid: string, matterId: string, nowIso: string, match: (card: MatterApproval, id: string) => boolean): Promise<number>;
   getCard(uid: string, matterId: string, cardId: string): Promise<MatterApproval | null>;
   /** One card and its matter in a transaction. */
   updateCard<T>(uid: string, matterId: string, cardId: string, decide: (matter: MatterDoc | null, card: MatterApproval | null) => CardUpdate<T>): Promise<T>;
@@ -268,15 +282,21 @@ export interface MatterStore {
    * emails (usage/{uid}/months/{month}.emails; monthlyLimit null = not checked) in ONE transaction.
    */
   consumeSend(uid: string, dayKey: string, dailyLimit: number, monthKey: string, monthlyLimit: number | null, nowIso: string): Promise<'ok' | 'daily' | 'monthly'>;
+  /**
+   * Gives one claimed send back on the day's and the month's count (never below zero). dayKey
+   * null: only the month's emails (the first email of a matter is not on the day's count).
+   */
+  releaseSend(uid: string, dayKey: string | null, monthKey: string, nowIso: string): Promise<void>;
   /** matterRetention entries of matters that closed at or before `beforeIso` (oldest first). */
   dueRetention(beforeIso: string, limit: number): Promise<MatterRetention[]>;
   /**
    * Deletes the email texts of a closed matter: its messages and proposals, the text on its cards
    * (draft, quote, sender), its first email, and the lookups that point at it; the matter, its
    * cards and its timeline stay. Removes the retention entry. 'gone': no matter; 'not_ended': it
-   * runs again (nothing deleted).
+   * runs (nothing deleted). Audit of December 3: the forwarded email of a "Watch a thread" matter
+   * goes too, and a draft that was never confirmed is deleted as a whole ('draft_deleted').
    */
-  purgeMatter(uid: string, matterId: string, nowIso: string): Promise<'purged' | 'gone' | 'not_ended'>;
+  purgeMatter(uid: string, matterId: string, nowIso: string): Promise<'purged' | 'gone' | 'not_ended' | 'draft_deleted'>;
   /** Deletes the matter with every subcollection and every document that points at it; false when missing. */
   deleteMatter(uid: string, matterId: string): Promise<boolean>;
 }
@@ -326,6 +346,8 @@ export function firestoreMatterStore(db: Firestore): MatterStore {
         tx.create(ref, doc);
         tx.create(ref.collection(MATTER_EVENTS_SUBCOLLECTION).doc(), event);
         tx.create(db.collection(MATTER_ADDRESSES_COLLECTION).doc(doc.replyToken), { uid, matterId, createdAt: doc.createdAt });
+        // a draft nobody confirms or cancels is deleted after the retention period (purgeMatter)
+        if (doc.status === 'draft') tx.set(db.collection(MATTER_RETENTION_COLLECTION).doc(matterId), { uid, matterId, endedAt: doc.createdAt });
         return true;
       });
     },
@@ -380,13 +402,19 @@ export function firestoreMatterStore(db: Firestore): MatterStore {
       const snapshot = await db.collection(MATTER_MESSAGE_IDS_COLLECTION).doc(key).get();
       return snapshot.exists ? asLookup(snapshot.data()) : null;
     },
-    async addInboundMessage(uid, matterId, message, event, marker, patch) {
+    async addInboundMessage(uid, matterId, message, event, marker, patch, sameEmail) {
       const ref = matterRef(uid, matterId);
       const messageRef = ref.collection(MATTER_MESSAGES_SUBCOLLECTION).doc();
       const batch = db.batch();
       // create(): a provider id seen before fails the whole batch, so a retry never stores twice
       batch.create(db.collection(INBOUND_EMAILS_COLLECTION).doc(marker.providerId), { receivedAt: marker.receivedAt, expiresAt: marker.expiresAt });
+      // the same email (its own Message-ID) under another provider id fails it too
+      if (sameEmail) batch.create(db.collection(INBOUND_EMAILS_COLLECTION).doc(sameEmail.key), { receivedAt: marker.receivedAt, expiresAt: sameEmail.expiresAt });
       batch.create(messageRef, message);
+      // it waits for the model read: queued from the start, so matterTick reads it when the trigger does not
+      if (message.readState === 'none') {
+        batch.set(db.collection(MATTER_READ_QUEUE_COLLECTION).doc(readQueueId(matterId, messageRef.id)), matterReadQueueSchema.parse({ uid, matterId, messageId: messageRef.id, claimedAt: message.at, attempts: 0 }));
+      }
       batch.create(ref.collection(MATTER_EVENTS_SUBCOLLECTION).doc(), { ...event, messageId: messageRef.id });
       batch.update(ref, { ...patch, updatedAt: message.at });
       markEnded(batch, uid, matterId, patch);
@@ -443,16 +471,20 @@ export function firestoreMatterStore(db: Firestore): MatterStore {
         return { state: 'claimed', message, attempts: decision.attempts };
       });
     },
-    async expireReplyDrafts(uid, matterId, nowIso) {
+    async expireCards(uid, matterId, nowIso, match) {
       const ref = matterRef(uid, matterId);
       return db.runTransaction(async (tx) => {
         const pending = await tx.get(ref.collection(MATTER_APPROVALS_SUBCOLLECTION).where('status', '==', 'pending'));
-        const drafts = pending.docs.filter((doc) => doc.get('kind') === 'reply_draft');
-        if (drafts.length === 0) return 0;
+        const out = pending.docs.filter((doc) => {
+          const parsed = matterApprovalReadSchema.safeParse(doc.data());
+          return parsed.success && match(parsed.data, doc.id);
+        });
+        if (out.length === 0) return 0;
         const matter = await tx.get(ref);
-        for (const doc of drafts) tx.update(doc.ref, { status: 'expired', updatedAt: nowIso, decidedAt: nowIso });
-        if (matter.exists) tx.update(ref, { pendingApprovals: FieldValue.increment(-drafts.length), updatedAt: nowIso });
-        return drafts.length;
+        for (const doc of out) tx.update(doc.ref, { status: 'expired', updatedAt: nowIso, decidedAt: nowIso });
+        // never below zero, whatever an older count says
+        if (matter.exists) tx.update(ref, { pendingApprovals: Math.max(0, Number(matter.get('pendingApprovals') ?? 0) - out.length), updatedAt: nowIso });
+        return out.length;
       });
     },
     async getCard(uid, matterId, cardId) {
@@ -610,6 +642,17 @@ export function firestoreMatterStore(db: Firestore): MatterStore {
         return 'ok' as const;
       });
     },
+    async releaseSend(uid, dayKey, monthKey, nowIso) {
+      const dayRef = dayKey === null ? null : db.doc(`usage/${uid}/days/${dayKey}`);
+      const monthRef = db.doc(usageMonthPath(uid, monthKey));
+      await db.runTransaction(async (tx) => {
+        const [daySnap, monthSnap] = await Promise.all([dayRef ? tx.get(dayRef) : Promise.resolve(null), tx.get(monthRef)]);
+        const day = daySnap ? Number(daySnap.get('matterSends') ?? 0) || 0 : 0;
+        const month = monthlyOf(monthSnap.data()).emails;
+        if (dayRef && day > 0) tx.set(dayRef, { matterSends: day - 1, updatedAt: nowIso }, { merge: true });
+        if (month > 0) tx.set(monthRef, { emails: month - 1, month: monthKey, updatedAt: nowIso }, { merge: true });
+      });
+    },
     async dueRetention(beforeIso, limit) {
       const snapshot = await db.collection(MATTER_RETENTION_COLLECTION).where('endedAt', '<=', beforeIso).orderBy('endedAt').limit(limit).get();
       return snapshot.docs.map((doc) => matterRetentionSchema.safeParse(doc.data())).flatMap((p) => (p.success ? [p.data] : []));
@@ -623,6 +666,20 @@ export function firestoreMatterStore(db: Firestore): MatterStore {
         return 'gone';
       }
       const status = snapshot.get('status');
+      if (status === 'draft') {
+        // a draft changed after its entry was written (revised) waits that long again from its last change
+        const changed = String(snapshot.get('updatedAt') ?? '');
+        const entry = String((await retentionRef.get()).get('endedAt') ?? '');
+        if (changed > entry) {
+          await retentionRef.set({ uid, matterId, endedAt: changed });
+          return 'not_ended';
+        }
+        // never confirmed, never cancelled: nothing was sent, so the whole draft goes
+        await deleteLookups(uid, matterId, snapshot.get('replyToken'));
+        await db.recursiveDelete(ref);
+        await retentionRef.delete();
+        return 'draft_deleted';
+      }
       if (status !== 'done' && status !== 'cancelled') {
         await retentionRef.delete();
         return 'not_ended';
@@ -633,7 +690,7 @@ export function firestoreMatterStore(db: Firestore): MatterStore {
       await inBatches(cards.docs.map((doc) => (batch: FirebaseFirestore.WriteBatch) => batch.update(doc.ref, { draft: null, quote: null, from: null, threading: null, updatedAt: nowIso })));
       await deleteLookups(uid, matterId, snapshot.get('replyToken'));
       const batch = db.batch();
-      batch.update(ref, { firstEmail: null, purgedAt: nowIso, updatedAt: nowIso });
+      batch.update(ref, { firstEmail: null, watch: null, purgedAt: nowIso, updatedAt: nowIso });
       batch.create(ref.collection(MATTER_EVENTS_SUBCOLLECTION).doc(), { type: 'emails_deleted', at: nowIso, messageId: null, detail: '' });
       batch.delete(retentionRef);
       await batch.commit();
