@@ -167,8 +167,11 @@ and a "# Requests" prompt section. The response carries `startRequest: { text }`
 characters, the Requests draft limit), dropped when the text holds an email address or a link the
 user did not type. The reply shows an "Open in Requests" button (no automatic jump) that calls
 `navigation.navigate('Matters', { request: text })`; Requests drafts it and the user reviews the
-draft there. The text is kept in the stored chat, so the button survives a restart. The chat
-reply is charged like any other assistant answer.
+draft there. The text is kept in the stored chat, so the button survives a restart. A chat
+reply that only hands the request over is not charged, at most two times in a row (Sven proposed
+it, Francisco agreed): the request itself counts on the Requests allowance. A reply that also
+proposes or answers something else is one AI action as before (quota.ts settleFreeReply, its own
+counter `handoffs` in usage/{uid}).
 
 ## 9. The Assistant subscription
 
